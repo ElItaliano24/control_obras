@@ -704,7 +704,17 @@ function filtrarTrabajadoresEnObra() {
   if (!window.cacheEnObra) return;
 
   const searchInput = document.getElementById("searchEnObra");
+  const btnClear = document.getElementById("btnClearSearchEnObra");
   const q = searchInput ? searchInput.value.toLowerCase().trim() : "";
+
+  // Mostrar u ocultar el botón 'X' para borrar búsqueda
+  if (btnClear) {
+    if (q !== "") {
+      btnClear.classList.remove("hidden");
+    } else {
+      btnClear.classList.add("hidden");
+    }
+  }
 
   // Si el usuario escribe en el buscador, activamos automáticamente 'TODOS'
   // para que busque globalmente y ningún vigilante se confunda
@@ -751,6 +761,21 @@ function filtrarTrabajadoresEnObra() {
   renderListaEnObra(filtrados);
 }
 
+function limpiarBuscadorEnObra() {
+  const searchInput = document.getElementById("searchEnObra");
+  const btnClear = document.getElementById("btnClearSearchEnObra");
+  if (searchInput) {
+    searchInput.value = "";
+  }
+  if (btnClear) {
+    btnClear.classList.add("hidden");
+  }
+  filtrarTrabajadoresEnObra();
+  if (searchInput) {
+    searchInput.focus();
+  }
+}
+
 async function marcarSalida(idOrDni) {
   if (!supabaseClient) return;
   const horaPeru = new Date().toLocaleString("sv-SE", { timeZone: "America/Lima" });
@@ -768,7 +793,18 @@ async function marcarSalida(idOrDni) {
       .is('fecha_salida', null);
   }
 
-  cargarTrabajadoresEnObra();
+  // Al dar salida, limpiamos automáticamente el buscador
+  // para que vuelva a mostrar inmediatamente toda la lista de personas dentro
+  const searchInput = document.getElementById("searchEnObra");
+  const btnClear = document.getElementById("btnClearSearchEnObra");
+  if (searchInput) {
+    searchInput.value = "";
+  }
+  if (btnClear) {
+    btnClear.classList.add("hidden");
+  }
+
+  await cargarTrabajadoresEnObra();
 }
 
 // Inicialización de Eventos y Startup
