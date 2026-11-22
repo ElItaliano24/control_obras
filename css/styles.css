@@ -23,3 +23,33 @@ body {
     opacity: 1;
   }
 }
+
+/* Animación de deslizar a la izquierda al marcar salida */
+.animate-slide-out-left {
+  animation: slideOutLeft 0.35s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+@keyframes slideOutLeft {
+  0% {
+    transform: translateX(0);
+    opacity: 1;
+    max-height: 120px;
+  }
+  65% {
+    transform: translateX(-105%);
+    opacity: 0;
+    max-height: 120px;
+  }
+  100% {
+    transform: translateX(-105%);
+    opacity: 0;
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+    border-width: 0;
+  }
+}

@@ -42,194 +42,519 @@
   </script>
 </head>
 
-<body class="min-h-full bg-slate-50 text-slate-800 flex flex-col font-sans antialiased">
+<body class="min-h-full bg-slate-50 text-slate-800 flex flex-col lg:flex-row font-sans antialiased">
 
-  <!-- Top Navigation Bar -->
-  <header class="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
-      
-      <!-- Brand & Title -->
-      <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center font-black text-white text-lg shadow-md shadow-blue-600/20">
-          T
-        </div>
-        <div>
-          <div class="flex items-center gap-2">
-            <h1 class="font-extrabold text-base sm:text-lg text-slate-900 leading-tight tracking-tight">TOTORITAS</h1>
-            <span class="text-[10px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded-md">
-              Panel Gerencial
-            </span>
+  <!-- ==================== SIDEBAR IZQUIERDO ==================== -->
+  <aside class="w-full lg:w-64 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 shrink-0 flex flex-col justify-between lg:min-h-screen sticky top-0 z-30">
+    <div>
+      <!-- Logo & Brand -->
+      <div class="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between lg:justify-start gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center font-black text-white text-lg shadow-md shadow-blue-600/20">
+            T
           </div>
-          <p class="text-xs text-slate-500 font-medium">Métricas y control de accesos mensuales</p>
+          <div>
+            <div class="flex items-center gap-1.5">
+              <h1 class="font-extrabold text-base text-slate-900 leading-tight tracking-tight">TOTORITAS</h1>
+              <span class="text-[9px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded">
+                Admin
+              </span>
+            </div>
+            <p class="text-[11px] text-slate-400 font-medium">Panel Gerencial</p>
+          </div>
         </div>
       </div>
 
-      <!-- Controls & Actions -->
-      <div class="flex items-center flex-wrap gap-2.5">
-        <!-- Month / Year Selector -->
-        <div class="flex items-center bg-slate-100 border border-slate-200 rounded-xl p-1 gap-1">
-          <select id="selectMonth" onchange="cambiarMes()"
-            class="bg-transparent text-xs font-bold text-slate-700 px-2 py-1.5 rounded-lg outline-none cursor-pointer hover:bg-white transition-all">
-            <!-- Rellenado dinámicamente: mes actual seleccionado por defecto -->
-          </select>
-          <select id="selectYear" onchange="cambiarAnio()"
-            class="bg-transparent text-xs font-bold text-slate-700 px-2 py-1.5 rounded-lg outline-none cursor-pointer hover:bg-white transition-all">
-            <!-- Rellenado dinámicamente -->
-          </select>
-        </div>
-
-        <!-- Botón Exportar CSV/Excel -->
-        <button onclick="exportarExcel()"
-          class="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl shadow-sm transition-all active:scale-95">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
+      <!-- Menú de Navegación -->
+      <nav class="p-3 flex lg:flex-col gap-1.5 overflow-x-auto">
+        <button id="navBtnInicio" onclick="cambiarVistaDashboard('inicio')"
+          class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-extrabold transition-all bg-blue-600 text-white shadow-sm shadow-blue-600/20 w-full text-left whitespace-nowrap">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path>
           </svg>
-          <span class="hidden sm:inline">Exportar</span> Excel
+          <span>Inicio</span>
         </button>
-      </div>
 
+        <button id="navBtnEstadisticas" onclick="cambiarVistaDashboard('estadisticas')"
+          class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-slate-600 hover:bg-slate-100 hover:text-slate-900 w-full text-left whitespace-nowrap">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
+          </svg>
+          <span>Estadísticas</span>
+        </button>
+
+        <button id="navBtnDirectorio" onclick="cambiarVistaDashboard('directorio')"
+          class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-slate-600 hover:bg-slate-100 hover:text-slate-900 w-full text-left whitespace-nowrap">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path>
+          </svg>
+          <span>Directorio</span>
+        </button>
+      </nav>
     </div>
-  </header>
 
-  <!-- Main Container -->
-  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <div class="hidden lg:block p-4 border-t border-slate-100 text-[11px] text-slate-400">
+      <p class="font-bold text-slate-600">Asociación Las Totoritas</p>
+      <p>Control de Acceso &copy; 2026</p>
+    </div>
+  </aside>
+
+  <!-- ==================== CONTENIDO PRINCIPAL ==================== -->
+  <div class="flex-1 flex flex-col min-w-0">
 
     <!-- Loading Bar Indicator -->
-    <div id="loadingIndicator" class="hidden w-full bg-blue-100 h-1 rounded-full overflow-hidden">
+    <div id="loadingIndicator" class="hidden w-full bg-blue-100 h-1 overflow-hidden">
       <div class="bg-blue-600 h-full w-full animate-pulse"></div>
     </div>
 
-    <!-- 4 KPI Cards -->
-    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      
-      <!-- KPI 1: Total Mes -->
-      <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow">
-        <div class="flex items-center justify-between text-slate-500 mb-2">
-          <span id="kpiTotalLabel" class="text-xs font-bold uppercase tracking-wider text-slate-500">Ingresos Totales</span>
-          <div class="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path>
-            </svg>
-          </div>
-        </div>
-        <div class="flex items-baseline gap-2">
-          <h2 id="kpiTotalMes" class="text-3xl font-black text-slate-900 tracking-tight">--</h2>
-        </div>
-      </div>
-
-      <!-- KPI 2: Promedio Diario -->
-      <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow">
-        <div class="flex items-center justify-between text-slate-500 mb-2">
-          <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Promedio Diario</span>
-          <div class="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
-            </svg>
-          </div>
-        </div>
-        <div class="flex items-baseline gap-2">
-          <h2 id="kpiPromedioDia" class="text-3xl font-black text-slate-900 tracking-tight">--</h2>
-          <span class="text-xs text-slate-500 font-bold">/ día</span>
-        </div>
-      </div>
-
-      <!-- KPI 3: Día Pico -->
-      <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow">
-        <div class="flex items-center justify-between text-slate-500 mb-2">
-          <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Día Pico del Mes</span>
-          <div class="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"></path>
-            </svg>
-          </div>
-        </div>
-        <div class="flex items-baseline gap-2">
-          <h2 id="kpiDiaPicoCantidad" class="text-3xl font-black text-slate-900 tracking-tight">--</h2>
-          <span id="kpiDiaPicoFecha" class="text-xs font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-md">--</span>
-        </div>
-      </div>
-
-      <!-- KPI 4: Dentro Ahora -->
-      <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow">
-        <div class="flex items-center justify-between text-slate-500 mb-2">
-          <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Personal en Condominio</span>
-          <div class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center relative">
-            <span class="w-2 h-2 rounded-full bg-emerald-500 absolute top-1.5 right-1.5 animate-ping"></span>
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path>
-            </svg>
-          </div>
-        </div>
-        <div class="flex items-baseline gap-2">
-          <h2 id="kpiDentroAhora" class="text-3xl font-black text-emerald-700 tracking-tight">--</h2>
-          <span class="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md">Activos</span>
-        </div>
-      </div>
-
-    </section>
-
-    <!-- Main Chart: Smooth Area Chart -->
-    <section class="bg-white border border-slate-200/80 rounded-2xl p-5 sm:p-6 shadow-sm">
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-6">
+    <!-- ==================== VISTA 0: LOBBY / INICIO (0 EGRESS) ==================== -->
+    <div id="vistaInicio" class="flex-1 flex flex-col">
+      <header class="bg-white/90 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between">
         <div>
-          <h3 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
-            Evolución Diaria de Ingresos
-          </h3>
-          <p id="chartSubheading" class="text-xs text-slate-500 font-medium">
-            Tendencia de personas ingresadas por cada día del mes
+          <h2 class="font-extrabold text-base sm:text-lg text-slate-900 leading-tight">Panel de Administración</h2>
+          <p class="text-xs text-slate-500 font-medium">Selecciona un módulo para comenzar</p>
+        </div>
+      </header>
+
+      <main class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-12 flex flex-col justify-center">
+        <div class="text-center max-w-lg mx-auto mb-8">
+          <div class="w-12 h-12 rounded-2xl bg-blue-600 text-white font-black text-xl flex items-center justify-center mx-auto mb-3 shadow-md shadow-blue-600/20">
+            T
+          </div>
+          <h3 class="text-xl font-black text-slate-900 tracking-tight">Bienvenido al Panel Gerencial</h3>
+          <p class="text-xs text-slate-500 font-medium mt-1">
+            Los datos se descargan bajo demanda únicamente cuando entras al módulo que necesitas consultar o editar.
           </p>
         </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <!-- Tarjeta Módulo Estadísticas -->
+          <button onclick="cambiarVistaDashboard('estadisticas')"
+            class="group bg-white hover:bg-blue-50/40 border border-slate-200/90 hover:border-blue-300 rounded-2xl p-6 text-left shadow-xs hover:shadow-md transition-all flex flex-col justify-between gap-4">
+            <div class="flex items-start justify-between">
+              <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center transition-colors">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
+                </svg>
+              </div>
+              <span class="text-xs font-bold text-blue-600 group-hover:translate-x-0.5 transition-transform">Abrir →</span>
+            </div>
+            <div>
+              <h4 class="font-extrabold text-sm text-slate-900">Estadísticas y Reportes</h4>
+              <p class="text-xs text-slate-500 font-medium mt-1">
+                Consulta métricas mensuales, evolución diaria, personal en condominio y exporta el historial a Excel.
+              </p>
+            </div>
+          </button>
+
+          <!-- Tarjeta Módulo Directorio -->
+          <button onclick="cambiarVistaDashboard('directorio')"
+            class="group bg-white hover:bg-blue-50/40 border border-slate-200/90 hover:border-blue-300 rounded-2xl p-6 text-left shadow-xs hover:shadow-md transition-all flex flex-col justify-between gap-4">
+            <div class="flex items-start justify-between">
+              <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center transition-colors">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path>
+                </svg>
+              </div>
+              <span class="text-xs font-bold text-blue-600 group-hover:translate-x-0.5 transition-transform">Abrir →</span>
+            </div>
+            <div>
+              <h4 class="font-extrabold text-sm text-slate-900">Directorio</h4>
+              <p class="text-xs text-slate-500 font-medium mt-1">
+                Administra códigos de casas, ubicaciones, propietarios, familiares y categorías de residentes.
+              </p>
+            </div>
+          </button>
+        </div>
+      </main>
+    </div>
+
+    <!-- ==================== VISTA 1: ESTADÍSTICAS ==================== -->
+    <div id="vistaEstadisticas" class="hidden flex-1 flex flex-col">
+      <!-- Top Bar de Estadísticas -->
+      <header class="bg-white/90 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 class="font-extrabold text-base sm:text-lg text-slate-900 leading-tight">Reporte Mensual de Ingresos</h2>
+          <p class="text-xs text-slate-500 font-medium">Métricas y flujo diario de personas en el condominio</p>
+        </div>
+
+        <div class="flex items-center flex-wrap gap-2.5">
+          <!-- Month / Year Selector -->
+          <div class="flex items-center bg-slate-100 border border-slate-200 rounded-xl p-1 gap-1">
+            <select id="selectMonth" onchange="cambiarMes()"
+              class="bg-transparent text-xs font-bold text-slate-700 px-2 py-1.5 rounded-lg outline-none cursor-pointer hover:bg-white transition-all">
+            </select>
+            <select id="selectYear" onchange="cambiarAnio()"
+              class="bg-transparent text-xs font-bold text-slate-700 px-2 py-1.5 rounded-lg outline-none cursor-pointer hover:bg-white transition-all">
+            </select>
+          </div>
+
+          <!-- Botón Exportar Excel -->
+          <button onclick="exportarExcel()"
+            class="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl shadow-sm transition-all active:scale-95">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
+            </svg>
+            <span>Exportar Excel</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        <!-- 4 KPI Cards -->
+        <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <!-- KPI 1: Total Mes -->
+          <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-sm">
+            <div class="flex items-center justify-between text-slate-500 mb-2">
+              <span id="kpiTotalLabel" class="text-xs font-bold uppercase tracking-wider text-slate-500">Ingresos Totales</span>
+              <div class="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path>
+                </svg>
+              </div>
+            </div>
+            <div class="flex items-baseline gap-2">
+              <h2 id="kpiTotalMes" class="text-3xl font-black text-slate-900 tracking-tight">--</h2>
+            </div>
+          </div>
+
+          <!-- KPI 2: Promedio Diario -->
+          <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-sm">
+            <div class="flex items-center justify-between text-slate-500 mb-2">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Promedio Diario</span>
+              <div class="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
+                </svg>
+              </div>
+            </div>
+            <div class="flex items-baseline gap-2">
+              <h2 id="kpiPromedioDia" class="text-3xl font-black text-slate-900 tracking-tight">--</h2>
+              <span class="text-xs text-slate-500 font-bold">/ día</span>
+            </div>
+          </div>
+
+          <!-- KPI 3: Día Pico -->
+          <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-sm">
+            <div class="flex items-center justify-between text-slate-500 mb-2">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Día Pico del Mes</span>
+              <div class="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"></path>
+                </svg>
+              </div>
+            </div>
+            <div class="flex items-baseline gap-2">
+              <h2 id="kpiDiaPicoCantidad" class="text-3xl font-black text-slate-900 tracking-tight">--</h2>
+              <span id="kpiDiaPicoFecha" class="text-xs font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-md">--</span>
+            </div>
+          </div>
+
+          <!-- KPI 4: Dentro Ahora -->
+          <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-sm">
+            <div class="flex items-center justify-between text-slate-500 mb-2">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Personal en Condominio</span>
+              <div class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center relative">
+                <span class="w-2 h-2 rounded-full bg-emerald-500 absolute top-1.5 right-1.5 animate-ping"></span>
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path>
+                </svg>
+              </div>
+            </div>
+            <div class="flex items-baseline gap-2">
+              <h2 id="kpiDentroAhora" class="text-3xl font-black text-emerald-700 tracking-tight">--</h2>
+              <span class="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md">Activos</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Main Chart: Smooth Area Chart -->
+        <section class="bg-white border border-slate-200/80 rounded-2xl p-5 sm:p-6 shadow-sm">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-6">
+            <div>
+              <h3 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
+                Evolución Diaria de Ingresos
+              </h3>
+              <p id="chartSubheading" class="text-xs text-slate-500 font-medium">
+                Tendencia de personas ingresadas por cada día del mes
+              </p>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200">
+                <span class="w-2 h-2 rounded-full bg-blue-600"></span>
+                <span id="chartLegendText">Ingresos diarios</span>
+              </span>
+            </div>
+          </div>
+          <div id="chartContainer" class="w-full min-h-[340px]"></div>
+        </section>
+
+        <!-- Secondary Insights: Top Casas & Distribución -->
+        <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div class="bg-white border border-slate-200/80 rounded-2xl p-5 sm:p-6 shadow-sm">
+            <div class="flex items-center justify-between mb-4">
+              <h4 class="text-sm font-extrabold text-slate-900 uppercase tracking-wider">Top 5 Propietarios con Mayor Movimiento</h4>
+              <span class="text-xs font-medium text-slate-500">Este mes</span>
+            </div>
+            <div id="topCasasContainer" class="space-y-3">
+              <div class="text-xs text-slate-400 py-4 text-center">Cargando datos...</div>
+            </div>
+          </div>
+
+          <div class="bg-white border border-slate-200/80 rounded-2xl p-5 sm:p-6 shadow-sm">
+            <div class="flex items-center justify-between mb-4">
+              <h4 class="text-sm font-extrabold text-slate-900 uppercase tracking-wider">Distribución por Tipo de Personal</h4>
+              <span class="text-xs font-medium text-slate-500">Este mes</span>
+            </div>
+            <div id="donutChartContainer" class="w-full min-h-[260px] flex items-center justify-center"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- ==================== VISTA 2: DIRECTORIO ==================== -->
+    <div id="vistaDirectorio" class="hidden flex-1 flex flex-col">
+      <header class="bg-white/90 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 class="font-extrabold text-base sm:text-lg text-slate-900 leading-tight">Directorio</h2>
+          <p class="text-xs text-slate-500 font-medium">Gestión de predios, propietarios y residentes</p>
+        </div>
+
         <div class="flex items-center gap-2">
-          <span class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200">
-            <span class="w-2 h-2 rounded-full bg-blue-600"></span>
-            <span id="chartLegendText">Ingresos diarios</span>
+          <span id="badgeResumenDirectorio" class="text-xs font-bold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl">
+            Cargando...
           </span>
+          <button onclick="abrirModalCategorias()"
+            class="inline-flex items-center gap-1.5 bg-white hover:bg-blue-50 text-blue-600 border border-blue-200 font-bold text-xs px-3 py-2 rounded-xl shadow-xs transition-all active:scale-95">
+            <span>Categorías</span>
+          </button>
+          <button onclick="abrirModalNuevaCasa()"
+            class="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl shadow-sm transition-all active:scale-95">
+            <span>+ Nueva Casa</span>
+          </button>
         </div>
+      </header>
+
+      <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-4">
+        <!-- Barra de Búsqueda y Filtro por Zona -->
+        <div class="bg-white border border-slate-200/80 rounded-2xl p-3.5 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+          <div class="relative flex-1">
+            <input type="text" id="inputBuscarDirectorio" oninput="filtrarTablaDirectorio(true)"
+              placeholder="Buscar por código (T213), propietario, cónyuge, hijo o dirección..."
+              class="w-full bg-slate-50 border border-slate-200 focus:border-blue-600 focus:bg-white rounded-xl pl-10 pr-8 py-2 text-xs font-semibold text-slate-900 placeholder-slate-400 outline-none transition-all">
+            <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+            </svg>
+          </div>
+
+          <select id="selectFiltroZona" onchange="filtrarTablaDirectorio(true)"
+            class="bg-slate-50 border border-slate-200 focus:border-blue-600 text-xs font-semibold text-slate-700 px-3 py-2 rounded-xl outline-none cursor-pointer transition-all">
+            <option value="TODAS">Todas las Zonas</option>
+          </select>
+        </div>
+
+        <!-- Tabla de Casas y sus Residentes -->
+        <div class="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-blue-50/60 border-b border-blue-100 text-blue-900 text-[11px] font-bold uppercase tracking-wider">
+                  <th class="py-3 px-4 w-24">Código</th>
+                  <th class="py-3 px-4">Residentes</th>
+                  <th class="py-3 px-4">Ubicación</th>
+                  <th class="py-3 px-4 w-28">Zona</th>
+                  <th class="py-3 px-4 w-24 text-right">Acción</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyDirectorio" class="divide-y divide-slate-100 text-xs">
+                <tr>
+                  <td colspan="5" class="py-8 text-center text-slate-400 font-medium">Haz clic en la pestaña para cargar el directorio...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Paginación ligera -->
+          <div class="bg-white border-t border-slate-100 px-4 py-3 flex items-center justify-between text-xs">
+            <span id="infoPaginacionDirectorio" class="font-medium text-slate-500">Mostrando 0 de 0</span>
+            <div class="flex items-center gap-1.5">
+              <button id="btnPrevDir" onclick="cambiarPaginaDirectorio(-1)"
+                class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-600 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 disabled:opacity-40 transition-all">
+                ← Anterior
+              </button>
+              <button id="btnNextDir" onclick="cambiarPaginaDirectorio(1)"
+                class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-600 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 disabled:opacity-40 transition-all">
+                Siguiente →
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+  </div>
+
+  <!-- ==================== MODAL: EDITAR CASA Y SUS RESIDENTES ==================== -->
+  <div id="modalGestionarCasa" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white border border-slate-200 rounded-2xl w-full max-w-xl shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
+      
+      <!-- Modal Header Minimalista Azul -->
+      <div class="bg-white border-b border-slate-100 px-5 py-4 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <span id="modalCasaCodigoBadge" class="bg-blue-600 text-white font-extrabold text-xs px-2.5 py-1 rounded-lg shadow-xs">T000</span>
+          <div>
+            <h3 class="font-extrabold text-sm text-slate-900">Detalle del Predio</h3>
+            <p class="text-[11px] text-slate-400">Edición directa en base de datos</p>
+          </div>
+        </div>
+        <button onclick="cerrarModalCasa()" class="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center text-sm font-bold transition-colors">✕</button>
       </div>
 
-      <!-- Contenedor del Gráfico ApexCharts -->
-      <div id="chartContainer" class="w-full min-h-[340px]">
-        <!-- ApexCharts se inyecta aquí -->
+      <!-- Modal Body -->
+      <div class="p-5 overflow-y-auto space-y-5 flex-1">
+        
+        <!-- Sección 1: Datos físicos del predio -->
+        <div class="space-y-3">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-blue-600 block">Ubicación y Zona</span>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div class="sm:col-span-2">
+              <label class="block text-[11px] font-medium text-slate-500 mb-1">Dirección / Manzana y Lote</label>
+              <input type="text" id="modalInputUbicacion" placeholder="Ej: La Marina Mz. B Lote 10-B"
+                class="w-full bg-slate-50 border border-slate-200 focus:border-blue-600 focus:bg-white rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 outline-none transition-all">
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-slate-500 mb-1">Zona</label>
+              <input type="text" id="modalInputZona" placeholder="Ej: TOTORITAS"
+                class="w-full bg-slate-50 border border-slate-200 focus:border-blue-600 focus:bg-white rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 uppercase outline-none transition-all">
+            </div>
+          </div>
+          <div class="flex justify-end">
+            <button id="btnGuardarUbicacion" onclick="guardarCambiosPredio()"
+              class="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-4 py-2 rounded-xl shadow-xs transition-all">
+              Guardar Ubicación
+            </button>
+          </div>
+        </div>
+
+        <hr class="border-slate-100">
+
+        <!-- Sección 2: Lista de Residentes de esta casa -->
+        <div class="space-y-3">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-blue-600 block">Residentes Asociados</span>
+
+          <div id="modalListaResidentes" class="space-y-2">
+            <!-- Dinámico -->
+          </div>
+
+          <!-- Formulario Minimalista para Agregar Nuevo Residente -->
+          <div class="bg-blue-50/40 border border-blue-100 rounded-xl p-3.5 space-y-2.5">
+            <span class="text-[11px] font-bold text-blue-700 block">+ Agregar familiar o residente</span>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div class="sm:col-span-2">
+                <input type="text" id="nuevoResNombre" placeholder="Apellidos y Nombres"
+                  class="w-full bg-white border border-slate-200 focus:border-blue-600 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-900 outline-none">
+              </div>
+              <div>
+                <select id="nuevoResParentesco"
+                  class="w-full bg-white border border-slate-200 focus:border-blue-600 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none">
+                  <option value="PROPIETARIO">PROPIETARIO</option>
+                  <option value="CONYUGE">CONYUGE</option>
+                  <option value="HIJO">HIJO(A)</option>
+                  <option value="FAMILIAR">FAMILIAR</option>
+                  <option value="INQUILINO">INQUILINO</option>
+                </select>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div>
+                <input type="text" id="nuevoResDni" placeholder="DNI (opcional)"
+                  class="w-full bg-white border border-slate-200 focus:border-blue-600 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-900 outline-none">
+              </div>
+              <div>
+                <input type="text" id="nuevoResCelular" placeholder="Celular (opcional)"
+                  class="w-full bg-white border border-slate-200 focus:border-blue-600 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-900 outline-none">
+              </div>
+              <button onclick="agregarResidenteACasa()"
+                class="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-3 py-1.5 rounded-lg shadow-xs transition-all">
+                Agregar
+              </button>
+            </div>
+          </div>
+        </div>
+
       </div>
-    </section>
+    </div>
+  </div>
 
-    <!-- Secondary Insights: Top Casas & Distribución -->
-    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <!-- ==================== MODAL: NUEVA CASA ==================== -->
+  <div id="modalNuevaCasa" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white border border-slate-200 rounded-2xl w-full max-w-md shadow-xl overflow-hidden">
+      <div class="bg-white border-b border-slate-100 px-5 py-4 flex items-center justify-between">
+        <h3 class="font-extrabold text-sm text-slate-900">Registrar Nueva Casa</h3>
+        <button onclick="cerrarModalNuevaCasa()" class="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center text-sm font-bold transition-colors">✕</button>
+      </div>
+      <div class="p-5 space-y-3">
+        <div>
+          <label class="block text-[11px] font-medium text-slate-500 mb-1">Código de Casa *</label>
+          <input type="text" id="inputNuevaCasaCodigo" placeholder="Ej: T310, V035..."
+            class="w-full bg-slate-50 border border-slate-200 focus:border-blue-600 focus:bg-white rounded-xl px-3 py-2 text-xs font-bold uppercase text-slate-900 outline-none transition-all">
+        </div>
+        <div>
+          <label class="block text-[11px] font-medium text-slate-500 mb-1">Ubicación / Dirección</label>
+          <input type="text" id="inputNuevaCasaUbicacion" placeholder="Ej: Calle 2 Mz. K Lote 15"
+            class="w-full bg-slate-50 border border-slate-200 focus:border-blue-600 focus:bg-white rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 outline-none transition-all">
+        </div>
+        <div>
+          <label class="block text-[11px] font-medium text-slate-500 mb-1">Zona</label>
+          <input type="text" id="inputNuevaCasaZona" placeholder="Ej: TOTORITAS" value="TOTORITAS"
+            class="w-full bg-slate-50 border border-slate-200 focus:border-blue-600 focus:bg-white rounded-xl px-3 py-2 text-xs font-semibold uppercase text-slate-900 outline-none transition-all">
+        </div>
+        <div>
+          <label class="block text-[11px] font-medium text-slate-500 mb-1">Propietario Titular *</label>
+          <input type="text" id="inputNuevaCasaPropietario" placeholder="Ej: PEREZ GOMEZ Juan"
+            class="w-full bg-slate-50 border border-slate-200 focus:border-blue-600 focus:bg-white rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 outline-none transition-all">
+        </div>
+        <button onclick="crearNuevaCasaEnSupabase()"
+          class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs py-2.5 rounded-xl shadow-xs transition-all mt-1">
+          Guardar Casa
+        </button>
+      </div>
+    </div>
+  </div>
 
-      <!-- Top 5 Propietarios con Más Movimiento -->
-      <div class="bg-white border border-slate-200/80 rounded-2xl p-5 sm:p-6 shadow-sm">
-        <div class="flex items-center justify-between mb-4">
-          <h4 class="text-sm font-extrabold text-slate-900 uppercase tracking-wider">Top 5 Propietarios con Mayor Movimiento</h4>
-          <span class="text-xs font-medium text-slate-500">Este mes</span>
+  <!-- ==================== MODAL: GESTIONAR CATEGORÍAS (TABLA CATÁLOGO) ==================== -->
+  <div id="modalCategorias" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white border border-slate-200 rounded-2xl w-full max-w-md shadow-xl overflow-hidden flex flex-col max-h-[85vh]">
+      <div class="bg-white border-b border-slate-100 px-5 py-4 flex items-center justify-between">
+        <div>
+          <h3 class="font-extrabold text-sm text-slate-900">Categorías de Residentes</h3>
+          <p class="text-[11px] text-slate-400">Edita o agrega nuevos roles al catálogo</p>
         </div>
-        <div id="topCasasContainer" class="space-y-3">
-          <div class="text-xs text-slate-400 py-4 text-center">Cargando datos...</div>
-        </div>
+        <button onclick="cerrarModalCategorias()" class="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center text-sm font-bold transition-colors">✕</button>
       </div>
 
-      <!-- Distribución por Tipo de Acceso (Obras / Celeste / Verde) -->
-      <div class="bg-white border border-slate-200/80 rounded-2xl p-5 sm:p-6 shadow-sm">
-        <div class="flex items-center justify-between mb-4">
-          <h4 class="text-sm font-extrabold text-slate-900 uppercase tracking-wider">Distribución por Tipo de Personal</h4>
-          <span class="text-xs font-medium text-slate-500">Este mes</span>
+      <div class="p-5 overflow-y-auto space-y-4 flex-1">
+        <!-- Agregar nueva categoría -->
+        <div class="flex items-center gap-2">
+          <input type="text" id="inputNuevaCategoria" placeholder="Nueva categoría (ej: APODERADO, NIETO...)"
+            class="flex-1 bg-slate-50 border border-slate-200 focus:border-blue-600 focus:bg-white rounded-xl px-3 py-2 text-xs font-semibold uppercase text-slate-900 outline-none transition-all">
+          <button onclick="crearCategoriaResidente()"
+            class="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl shadow-xs transition-all shrink-0">
+            + Agregar
+          </button>
         </div>
-        <div id="donutChartContainer" class="w-full min-h-[260px] flex items-center justify-center">
-          <!-- Donut chart se inyecta aquí -->
+
+        <!-- Lista de categorías existentes -->
+        <div id="listaCategoriasModal" class="space-y-2">
+          <!-- Dinámico -->
         </div>
       </div>
-
-    </section>
-
-  </main>
-
-  <!-- Footer -->
-  <footer class="mt-auto border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500">
-    <p>TOTORITAS &copy; 2026 — Sistema de Gestión y Control de Acceso</p>
-  </footer>
+    </div>
+  </div>
 
   <!-- Scripts -->
-  <script src="js/supabase.js"></script>
-  <script src="js/dashboard.js"></script>
+  <script src="js/supabase.js?v=16"></script>
+  <script src="js/dashboard.js?v=16"></script>
 
 </body>
 

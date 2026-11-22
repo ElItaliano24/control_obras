@@ -16,7 +16,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (typeof initSupabase === 'function') {
     initSupabase();
   }
-  await cargarDashboard();
+  // No cargamos nada al inicio: entramos directo al Lobby (0 Egress)
 });
 
 // Inicializar selectores de año y mes: solo desde Octubre del año de inicio en adelante
@@ -259,7 +259,7 @@ async function cargarDashboard() {
 
     // 3. Procesar conteo por propietarios/casas y tipo de personal
     const mapaCasasPropietarios = {};
-    const conteoPorTipo = { 'OBRAS': 0, 'CELESTE': 0, 'VERDE': 0 };
+    const conteoPorTipo = { 'OBRAS': 0, 'CELESTE': 0, 'VERDE': 0, 'VISITA': 0 };
 
     registros.forEach(rec => {
       // Agrupar por casa y asociar su propietario
@@ -279,14 +279,15 @@ async function cargarDashboard() {
         mapaCasasPropietarios[casa].cantidad++;
       }
 
-      // Conteo por tipo de personal (Solo los 3 existentes)
+      // Conteo por tipo de personal (Obras, Celeste, Verde, Visita)
       const obs = (rec.observaciones || '').toUpperCase();
       if (obs.includes('CELESTE')) {
         conteoPorTipo['CELESTE']++;
       } else if (obs.includes('VERDE')) {
         conteoPorTipo['VERDE']++;
+      } else if (obs.includes('VISITA')) {
+        conteoPorTipo['VISITA']++;
       } else {
-        // En este sistema todo lo demás es Obras
         conteoPorTipo['OBRAS']++;
       }
     });
@@ -479,7 +480,7 @@ function renderizarDonutChart(conteoPorTipo) {
       height: 250,
       fontFamily: 'Inter, sans-serif'
     },
-    colors: ['#2563eb', '#0284c7', '#10b981'], // Obras (Azul), Celestes (Cielo), Verdes (Esmeralda)
+    colors: ['#2563eb', '#0284c7', '#10b981', '#9333ea'], // Obras (Azul), Celestes (Cielo), Verdes (Esmeralda), Visitas (Morado)
     legend: {
       position: 'bottom',
       fontSize: '12px',
@@ -626,3 +627,774 @@ function mostrarCargando(estado) {
     else el.classList.add('hidden');
   }
 }
+
+// =========================================================================
+// MÓDULO 2: DIRECTORIO DE CASAS Y RESIDENTES (CRUD ULTRA-LIGERO DE EGRESS)
+// =========================================================================
+let directorioDataCache = [];
+let directorioFiltrado = [];
+let categoriasResidentesCache = [
+  { id: 1, nombre: 'PROPIETARIO', orden: 1 },
+  { id: 2, nombre: 'CONYUGE', orden: 2 },
+  { id: 3, nombre: 'HIJO', orden: 3 },
+  { id: 4, nombre: 'FAMILIAR', orden: 4 },
+  { id: 5, nombre: 'INQUILINO', orden: 5 }
+];
+let estadisticasCargadas = false;
+let directorioCargado = false;
+let paginaActualDirectorio = 1;
+const ITEMS_POR_PAGINA_DIR = 25;
+let codigoCasaActualModal = null;
+
+function cambiarVistaDashboard(vista) {
+  const vistaIni = document.getElementById('vistaInicio');
+  const vistaEst = document.getElementById('vistaEstadisticas');
+  const vistaDir = document.getElementById('vistaDirectorio');
+  const btnIni = document.getElementById('navBtnInicio');
+  const btnEst = document.getElementById('navBtnEstadisticas');
+  const btnDir = document.getElementById('navBtnDirectorio');
+
+  const claseActiva = "flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-extrabold transition-all bg-blue-600 text-white shadow-sm shadow-blue-600/20 w-full text-left whitespace-nowrap";
+  const claseInactiva = "flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-slate-600 hover:bg-slate-100 hover:text-slate-900 w-full text-left whitespace-nowrap";
+
+  if (vistaIni) vistaIni.classList.add('hidden');
+  if (vistaEst) vistaEst.classList.add('hidden');
+  if (vistaDir) vistaDir.classList.add('hidden');
+
+  if (btnIni) btnIni.className = claseInactiva;
+  if (btnEst) btnEst.className = claseInactiva;
+  if (btnDir) btnDir.className = claseInactiva;
+
+  if (vista === 'directorio') {
+    if (vistaDir) vistaDir.classList.remove('hidden');
+    if (btnDir) btnDir.className = claseActiva;
+
+    // Lazy-Loading: Solo descarga de Supabase la primera vez que entras a Directorio
+    if (!directorioCargado) {
+      cargarDatosDirectorioYResidentes();
+    }
+  } else if (vista === 'estadisticas') {
+    if (vistaEst) vistaEst.classList.remove('hidden');
+    if (btnEst) btnEst.className = claseActiva;
+
+    // Lazy-Loading: Solo descarga de Supabase la primera vez que entras a Estadísticas
+    if (!estadisticasCargadas) {
+      estadisticasCargadas = true;
+      cargarDashboard();
+    }
+  } else {
+    // Lobby / Inicio (0 consultas)
+    if (vistaIni) vistaIni.classList.remove('hidden');
+    if (btnIni) btnIni.className = claseActiva;
+  }
+}
+
+async function cargarDatosDirectorioYResidentes() {
+  mostrarCargando(true);
+  const tbody = document.getElementById('tbodyDirectorio');
+  if (tbody) {
+    tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-400 font-bold">Cargando directorio y residentes desde Supabase...</td></tr>`;
+  }
+
+  try {
+    // 1. Cargar catálogo de categorías (si existe la tabla en Supabase)
+    const { data: catData, error: catErr } = await supabaseClient
+      .from('categorias_residentes')
+      .select('id, nombre, orden')
+      .order('orden', { ascending: true })
+      .order('id', { ascending: true });
+
+    if (!catErr && catData && catData.length > 0) {
+      categoriasResidentesCache = catData;
+    }
+    poblarSelectNuevoParentesco();
+
+    // 2. Consulta ligera (~35 KB) que trae todas las casas y sus residentes anidados
+    const { data, error } = await supabaseClient
+      .from('directorio')
+      .select('Codigo, Ubicacion, Zona, residentes ( id, codigo_casa, nombre_completo, parentesco, dni, celular, activo )')
+      .order('Codigo', { ascending: true });
+
+    if (error) {
+      console.error("Error cargando directorio:", error);
+      if (tbody) tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-red-500 font-bold">Error al cargar directorio: ${error.message}</td></tr>`;
+      return;
+    }
+
+    directorioDataCache = (data || []).map(c => ({
+      ...c,
+      residentes: Array.isArray(c.residentes) ? c.residentes : []
+    }));
+    directorioCargado = true;
+
+    poblarFiltroZonas();
+    actualizarBadgeResumenDirectorio();
+    filtrarTablaDirectorio(true);
+  } catch (err) {
+    console.error("Excepción al cargar directorio:", err);
+  } finally {
+    mostrarCargando(false);
+  }
+}
+
+function poblarFiltroZonas() {
+  const selectZona = document.getElementById('selectFiltroZona');
+  if (!selectZona) return;
+  const valorActual = selectZona.value || 'TODAS';
+
+  const zonasSet = new Set();
+  directorioDataCache.forEach(c => {
+    if (c.Zona && c.Zona.trim()) {
+      zonasSet.add(c.Zona.trim().toUpperCase());
+    }
+  });
+
+  const zonasOrdenadas = Array.from(zonasSet).sort();
+  selectZona.innerHTML = `<option value="TODAS">Todas las Zonas (${directorioDataCache.length})</option>`;
+  zonasOrdenadas.forEach(z => {
+    const opt = document.createElement('option');
+    opt.value = z;
+    opt.textContent = z;
+    selectZona.appendChild(opt);
+  });
+
+  if (zonasSet.has(valorActual)) {
+    selectZona.value = valorActual;
+  }
+}
+
+function actualizarBadgeResumenDirectorio() {
+  const badge = document.getElementById('badgeResumenDirectorio');
+  if (!badge) return;
+  let totalResidentes = 0;
+  directorioDataCache.forEach(c => {
+    totalResidentes += (c.residentes ? c.residentes.length : 0);
+  });
+  badge.textContent = `${directorioDataCache.length} predios • ${totalResidentes} residentes`;
+}
+
+function filtrarTablaDirectorio(resetPage = false) {
+  if (resetPage) paginaActualDirectorio = 1;
+
+  const q = (document.getElementById('inputBuscarDirectorio')?.value || '').trim().toUpperCase();
+  const zonaFiltro = document.getElementById('selectFiltroZona')?.value || 'TODAS';
+
+  directorioFiltrado = directorioDataCache.filter(casa => {
+    const cod = (casa.Codigo || '').toUpperCase();
+    const ubi = (casa.Ubicacion || '').toUpperCase();
+    const zon = (casa.Zona || '').toUpperCase();
+
+    if (zonaFiltro !== 'TODAS' && zon !== zonaFiltro) {
+      return false;
+    }
+
+    if (!q) return true;
+
+    const matchCasa = cod.includes(q) || ubi.includes(q) || zon.includes(q);
+    if (matchCasa) return true;
+
+    // Buscar también dentro de cualquier residente de esa casa (nombre o DNI)
+    return (casa.residentes || []).some(r =>
+      (r.nombre_completo || '').toUpperCase().includes(q) ||
+      (r.dni || '').toUpperCase().includes(q)
+    );
+  });
+
+  renderizarTablaDirectorio();
+}
+
+function cambiarPaginaDirectorio(delta) {
+  const totalPaginas = Math.max(1, Math.ceil(directorioFiltrado.length / ITEMS_POR_PAGINA_DIR));
+  const nueva = paginaActualDirectorio + delta;
+  if (nueva >= 1 && nueva <= totalPaginas) {
+    paginaActualDirectorio = nueva;
+    renderizarTablaDirectorio();
+  }
+}
+
+function obtenerColorCodigoCasa(codigo) {
+  return 'bg-blue-50 text-blue-700 border-blue-200/80';
+}
+
+function obtenerBadgeParentesco(parentesco) {
+  const p = (parentesco || 'PROPIETARIO').toUpperCase();
+  if (p === 'PROPIETARIO') return `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-blue-600 text-white">PROPIETARIO</span>`;
+  return `<span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200/80">${p}</span>`;
+}
+
+function ordenarResidentesPorJerarquia(lista) {
+  const mapaOrden = {};
+  categoriasResidentesCache.forEach((cat, idx) => {
+    mapaOrden[(cat.nombre || '').toUpperCase()] = cat.orden || (idx + 1);
+  });
+  return [...lista].sort((a, b) => {
+    const pa = mapaOrden[(a.parentesco || '').toUpperCase()] || 99;
+    const pb = mapaOrden[(b.parentesco || '').toUpperCase()] || 99;
+    return pa - pb;
+  });
+}
+
+function poblarSelectNuevoParentesco() {
+  const sel = document.getElementById('nuevoResParentesco');
+  if (!sel) return;
+  const valPrevio = sel.value;
+  sel.innerHTML = categoriasResidentesCache.map(c =>
+    `<option value="${c.nombre}">${c.nombre}</option>`
+  ).join('');
+  if (valPrevio && categoriasResidentesCache.some(c => c.nombre === valPrevio)) {
+    sel.value = valPrevio;
+  } else if (categoriasResidentesCache.some(c => c.nombre === 'HIJO')) {
+    sel.value = 'HIJO';
+  }
+}
+
+function renderizarTablaDirectorio() {
+  const tbody = document.getElementById('tbodyDirectorio');
+  const infoPag = document.getElementById('infoPaginacionDirectorio');
+  const btnPrev = document.getElementById('btnPrevDir');
+  const btnNext = document.getElementById('btnNextDir');
+  if (!tbody) return;
+
+  const total = directorioFiltrado.length;
+  if (total === 0) {
+    tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-slate-400 font-medium">No se encontraron casas ni residentes con ese criterio.</td></tr>`;
+    if (infoPag) infoPag.textContent = 'Mostrando 0 de 0';
+    if (btnPrev) btnPrev.disabled = true;
+    if (btnNext) btnNext.disabled = true;
+    return;
+  }
+
+  const totalPaginas = Math.max(1, Math.ceil(total / ITEMS_POR_PAGINA_DIR));
+  if (paginaActualDirectorio > totalPaginas) paginaActualDirectorio = totalPaginas;
+
+  const inicio = (paginaActualDirectorio - 1) * ITEMS_POR_PAGINA_DIR;
+  const fin = Math.min(inicio + ITEMS_POR_PAGINA_DIR, total);
+  const paginaItems = directorioFiltrado.slice(inicio, fin);
+
+  if (infoPag) infoPag.textContent = `Mostrando ${inicio + 1}–${fin} de ${total} predios`;
+  if (btnPrev) btnPrev.disabled = (paginaActualDirectorio <= 1);
+  if (btnNext) btnNext.disabled = (paginaActualDirectorio >= totalPaginas);
+
+  let html = '';
+  paginaItems.forEach(casa => {
+    const colorCod = obtenerColorCodigoCasa(casa.Codigo);
+    const residentesOrd = ordenarResidentesPorJerarquia(casa.residentes || []);
+
+    let residentesHtml = '';
+    if (residentesOrd.length === 0) {
+      residentesHtml = `<span class="text-slate-400 italic text-[11px]">Sin residentes</span>`;
+    } else {
+      residentesHtml = `<div class="space-y-1">`;
+      residentesOrd.forEach(r => {
+        const dniTag = r.dni ? `<span class="text-[10px] text-slate-400 font-medium ml-1">· ${r.dni}</span>` : '';
+        residentesHtml += `
+          <div class="flex items-center flex-wrap gap-1.5">
+            ${obtenerBadgeParentesco(r.parentesco)}
+            <span class="font-semibold text-slate-800">${r.nombre_completo}</span>
+            ${dniTag}
+          </div>
+        `;
+      });
+      residentesHtml += `</div>`;
+    }
+
+    const codEscapado = (casa.Codigo || '').replace(/'/g, "\\'");
+
+    html += `
+      <tr class="hover:bg-blue-50/30 transition-colors">
+        <td class="py-3 px-4 align-top">
+          <span class="inline-block font-bold text-xs px-2.5 py-0.5 rounded-lg border ${colorCod}">
+            ${casa.Codigo}
+          </span>
+        </td>
+        <td class="py-3 px-4 align-top">
+          ${residentesHtml}
+        </td>
+        <td class="py-3 px-4 align-top font-medium text-slate-600">
+          ${casa.Ubicacion || '<span class="text-slate-300">—</span>'}
+        </td>
+        <td class="py-3 px-4 align-top">
+          <span class="text-[10px] font-bold uppercase text-slate-500">
+            ${casa.Zona || '—'}
+          </span>
+        </td>
+        <td class="py-3 px-4 align-top text-right">
+          <button onclick="abrirModalCasa('${codEscapado}')"
+            class="text-blue-600 hover:text-blue-800 hover:bg-blue-50 font-bold text-xs px-2.5 py-1 rounded-lg transition-all">
+            Editar
+          </button>
+        </td>
+      </tr>
+    `;
+  });
+
+  tbody.innerHTML = html;
+}
+
+// =========================================================================
+// MODAL: GESTIONAR CASA Y SUS RESIDENTES
+// =========================================================================
+function abrirModalCasa(codigoCasa) {
+  const casa = directorioDataCache.find(c => c.Codigo === codigoCasa);
+  if (!casa) return;
+
+  codigoCasaActualModal = codigoCasa;
+  document.getElementById('modalCasaCodigoBadge').textContent = casa.Codigo;
+  document.getElementById('modalInputUbicacion').value = casa.Ubicacion || '';
+  document.getElementById('modalInputZona').value = casa.Zona || '';
+
+  // Limpiar formulario de nuevo residente
+  document.getElementById('nuevoResNombre').value = '';
+  document.getElementById('nuevoResParentesco').value = 'HIJO';
+  document.getElementById('nuevoResDni').value = '';
+  document.getElementById('nuevoResCelular').value = '';
+
+  renderizarListaResidentesModal(casa);
+  document.getElementById('modalGestionarCasa').classList.remove('hidden');
+}
+
+function cerrarModalCasa() {
+  document.getElementById('modalGestionarCasa').classList.add('hidden');
+  codigoCasaActualModal = null;
+}
+
+function renderizarListaResidentesModal(casa) {
+  const cont = document.getElementById('modalListaResidentes');
+  if (!cont) return;
+
+  const residentesOrd = ordenarResidentesPorJerarquia(casa.residentes || []);
+  if (residentesOrd.length === 0) {
+    cont.innerHTML = `<div class="p-4 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">Sin residentes asociados.</div>`;
+    return;
+  }
+
+  let html = '';
+  residentesOrd.forEach(r => {
+    const pActual = (r.parentesco || 'PROPIETARIO').toUpperCase();
+    const listaCat = categoriasResidentesCache.map(c => c.nombre);
+    if (!listaCat.includes(pActual)) listaCat.push(pActual);
+    const opcionesParentesco = listaCat.map(op =>
+      `<option value="${op}" ${op === pActual ? 'selected' : ''}>${op}</option>`
+    ).join('');
+
+    const nombreSafe = (r.nombre_completo || '').replace(/"/g, '&quot;');
+    const dniSafe = (r.dni || '').replace(/"/g, '&quot;');
+    const celSafe = (r.celular || '').replace(/"/g, '&quot;');
+
+    html += `
+      <div class="bg-slate-50/70 border border-slate-200/80 rounded-xl p-3 space-y-2">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div class="sm:col-span-2">
+            <input type="text" id="editResNombre_${r.id}" value="${nombreSafe}" placeholder="Apellidos y Nombres"
+              class="w-full bg-white border border-slate-200 focus:border-blue-600 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-900 outline-none">
+          </div>
+          <div>
+            <select id="editResParentesco_${r.id}"
+              class="w-full bg-white border border-slate-200 focus:border-blue-600 rounded-lg px-2 py-1.5 text-xs font-semibold text-blue-700 outline-none">
+              ${opcionesParentesco}
+            </select>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 flex-1">
+            <input type="text" id="editResDni_${r.id}" value="${dniSafe}" placeholder="DNI"
+              class="w-28 bg-white border border-slate-200 focus:border-blue-600 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-700 outline-none">
+            <input type="text" id="editResCel_${r.id}" value="${celSafe}" placeholder="Celular"
+              class="w-32 bg-white border border-slate-200 focus:border-blue-600 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-700 outline-none">
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button id="btnSaveRes_${r.id}" onclick="guardarEdicionResidente(${r.id})"
+              class="bg-blue-600 hover:bg-blue-700 text-white font-semibold text-[11px] px-3 py-1 rounded-lg transition-all">
+              Guardar
+            </button>
+            <button onclick="eliminarResidenteDeCasa(${r.id})"
+              class="text-slate-400 hover:text-rose-600 hover:bg-rose-50 font-semibold text-[11px] px-2 py-1 rounded-lg transition-all" title="Eliminar">
+              Eliminar
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  });
+
+  cont.innerHTML = html;
+}
+
+async function guardarCambiosPredio() {
+  if (!codigoCasaActualModal) return;
+
+  const nuevaUbicacion = document.getElementById('modalInputUbicacion').value.trim();
+  const nuevaZona = document.getElementById('modalInputZona').value.trim().toUpperCase();
+  const btn = document.getElementById('btnGuardarUbicacion');
+
+  btn.disabled = true;
+  btn.textContent = 'Guardando...';
+
+  try {
+    const { error } = await supabaseClient
+      .from('directorio')
+      .update({
+        Ubicacion: nuevaUbicacion || null,
+        Zona: nuevaZona || null
+      })
+      .eq('Codigo', codigoCasaActualModal);
+
+    if (error) {
+      alert("Error al guardar ubicación: " + error.message);
+      return;
+    }
+
+    // Actualizar memoria local sin recargar toda la tabla de Supabase (0 Egress extra)
+    const casa = directorioDataCache.find(c => c.Codigo === codigoCasaActualModal);
+    if (casa) {
+      casa.Ubicacion = nuevaUbicacion || null;
+      casa.Zona = nuevaZona || null;
+    }
+
+    poblarFiltroZonas();
+    filtrarTablaDirectorio(false);
+
+    btn.textContent = '✓ Guardado';
+    setTimeout(() => {
+      btn.textContent = 'Guardar Ubicación';
+    }, 1500);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function guardarEdicionResidente(idResidente) {
+  const nombre = document.getElementById(`editResNombre_${idResidente}`)?.value.trim();
+  const parentesco = document.getElementById(`editResParentesco_${idResidente}`)?.value;
+  const dni = document.getElementById(`editResDni_${idResidente}`)?.value.trim();
+  const celular = document.getElementById(`editResCel_${idResidente}`)?.value.trim();
+  const btn = document.getElementById(`btnSaveRes_${idResidente}`);
+
+  if (!nombre) {
+    alert("El nombre del residente no puede estar vacío.");
+    return;
+  }
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '...';
+  }
+
+  try {
+    const { error } = await supabaseClient
+      .from('residentes')
+      .update({
+        nombre_completo: nombre,
+        parentesco: parentesco,
+        dni: dni || null,
+        celular: celular || null
+      })
+      .eq('id', idResidente);
+
+    if (error) {
+      alert("Error al actualizar residente: " + error.message);
+      return;
+    }
+
+    // Actualizar también la columna legacy en directorio si es PROPIETARIO (para mantener compatibilidad mientras producción antigua siga viva)
+    if (parentesco === 'PROPIETARIO' && codigoCasaActualModal) {
+      await supabaseClient
+        .from('directorio')
+        .update({ Propietario: nombre })
+        .eq('Codigo', codigoCasaActualModal);
+    }
+
+    // Actualizar estado local en memoria (0 Egress adicional)
+    const casa = directorioDataCache.find(c => c.Codigo === codigoCasaActualModal);
+    if (casa && casa.residentes) {
+      const resObj = casa.residentes.find(r => r.id === idResidente);
+      if (resObj) {
+        resObj.nombre_completo = nombre;
+        resObj.parentesco = parentesco;
+        resObj.dni = dni || null;
+        resObj.celular = celular || null;
+      }
+      renderizarListaResidentesModal(casa);
+    }
+
+    filtrarTablaDirectorio(false);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Guardar';
+    }
+  }
+}
+
+async function agregarResidenteACasa() {
+  if (!codigoCasaActualModal) return;
+
+  const nombre = document.getElementById('nuevoResNombre').value.trim();
+  const parentesco = document.getElementById('nuevoResParentesco').value;
+  const dni = document.getElementById('nuevoResDni').value.trim();
+  const celular = document.getElementById('nuevoResCelular').value.trim();
+
+  if (!nombre) {
+    alert("Ingresa los apellidos y nombres de la persona.");
+    document.getElementById('nuevoResNombre').focus();
+    return;
+  }
+
+  const { data, error } = await supabaseClient
+    .from('residentes')
+    .insert([{
+      codigo_casa: codigoCasaActualModal,
+      nombre_completo: nombre,
+      parentesco: parentesco,
+      dni: dni || null,
+      celular: celular || null,
+      activo: true
+    }])
+    .select()
+    .single();
+
+  if (error) {
+    alert("Error al agregar residente: " + error.message);
+    return;
+  }
+
+  // Actualizar estado local en memoria
+  const casa = directorioDataCache.find(c => c.Codigo === codigoCasaActualModal);
+  if (casa) {
+    if (!casa.residentes) casa.residentes = [];
+    casa.residentes.push(data);
+    renderizarListaResidentesModal(casa);
+  }
+
+  document.getElementById('nuevoResNombre').value = '';
+  document.getElementById('nuevoResDni').value = '';
+  document.getElementById('nuevoResCelular').value = '';
+
+  actualizarBadgeResumenDirectorio();
+  filtrarTablaDirectorio(false);
+}
+
+async function eliminarResidenteDeCasa(idResidente) {
+  const casa = directorioDataCache.find(c => c.Codigo === codigoCasaActualModal);
+  const resObj = casa?.residentes?.find(r => r.id === idResidente);
+  const nombre = resObj ? resObj.nombre_completo : 'este residente';
+
+  if (!confirm(`¿Seguro que deseas eliminar a "${nombre}" de la casa ${codigoCasaActualModal}?`)) {
+    return;
+  }
+
+  const { error } = await supabaseClient
+    .from('residentes')
+    .delete()
+    .eq('id', idResidente);
+
+  if (error) {
+    alert("Error al eliminar residente: " + error.message);
+    return;
+  }
+
+  if (casa && casa.residentes) {
+    casa.residentes = casa.residentes.filter(r => r.id !== idResidente);
+    renderizarListaResidentesModal(casa);
+  }
+
+  actualizarBadgeResumenDirectorio();
+  filtrarTablaDirectorio(false);
+}
+
+// =========================================================================
+// MODAL: CREAR NUEVA CASA Y PROPIETARIO TITULAR
+// =========================================================================
+function abrirModalNuevaCasa() {
+  document.getElementById('inputNuevaCasaCodigo').value = '';
+  document.getElementById('inputNuevaCasaUbicacion').value = '';
+  document.getElementById('inputNuevaCasaZona').value = 'TOTORITAS';
+  document.getElementById('inputNuevaCasaPropietario').value = '';
+  document.getElementById('modalNuevaCasa').classList.remove('hidden');
+}
+
+function cerrarModalNuevaCasa() {
+  document.getElementById('modalNuevaCasa').classList.add('hidden');
+}
+
+async function crearNuevaCasaEnSupabase() {
+  const codigo = document.getElementById('inputNuevaCasaCodigo').value.trim().toUpperCase();
+  const ubicacion = document.getElementById('inputNuevaCasaUbicacion').value.trim();
+  const zona = document.getElementById('inputNuevaCasaZona').value.trim().toUpperCase();
+  const propietario = document.getElementById('inputNuevaCasaPropietario').value.trim();
+
+  if (!codigo || !propietario) {
+    alert("El código de casa y el nombre del propietario titular son obligatorios.");
+    return;
+  }
+
+  // 1. Insertar predio en directorio (incluyendo Propietario para compatibilidad legacy)
+  const { error: errDir } = await supabaseClient
+    .from('directorio')
+    .insert([{
+      Codigo: codigo,
+      Propietario: propietario,
+      Ubicacion: ubicacion || null,
+      Zona: zona || null
+    }]);
+
+  if (errDir) {
+    alert("Error al crear el código de casa: " + errDir.message);
+    return;
+  }
+
+  // 2. Insertar propietario titular en residentes
+  const { data: nuevoRes, error: errRes } = await supabaseClient
+    .from('residentes')
+    .insert([{
+      codigo_casa: codigo,
+      nombre_completo: propietario,
+      parentesco: 'PROPIETARIO',
+      activo: true
+    }])
+    .select()
+    .single();
+
+  if (errRes) {
+    alert("Se creó la casa, pero hubo un aviso al crear el residente: " + errRes.message);
+  }
+
+  // 3. Agregar a caché local y refrescar tabla
+  directorioDataCache.push({
+    Codigo: codigo,
+    Ubicacion: ubicacion || null,
+    Zona: zona || null,
+    residentes: nuevoRes ? [nuevoRes] : []
+  });
+  directorioDataCache.sort((a, b) => (a.Codigo || '').localeCompare(b.Codigo || ''));
+
+  cerrarModalNuevaCasa();
+  poblarFiltroZonas();
+  actualizarBadgeResumenDirectorio();
+  filtrarTablaDirectorio(true);
+}
+
+// =========================================================================
+// MODAL: GESTIONAR CATEGORÍAS DE RESIDENTES (public.categorias_residentes)
+// =========================================================================
+function abrirModalCategorias() {
+  document.getElementById('inputNuevaCategoria').value = '';
+  renderizarListaCategoriasModal();
+  document.getElementById('modalCategorias').classList.remove('hidden');
+}
+
+function cerrarModalCategorias() {
+  document.getElementById('modalCategorias').classList.add('hidden');
+}
+
+function renderizarListaCategoriasModal() {
+  const cont = document.getElementById('listaCategoriasModal');
+  if (!cont) return;
+
+  let html = '';
+  categoriasResidentesCache.forEach(cat => {
+    const esPropietario = (cat.nombre === 'PROPIETARIO');
+    const nombreSafe = (cat.nombre || '').replace(/"/g, '&quot;');
+
+    html += `
+      <div class="flex items-center justify-between gap-2 bg-slate-50/70 border border-slate-200/80 rounded-xl px-3 py-2">
+        <input type="text" id="editCatNombre_${cat.id}" value="${nombreSafe}" ${esPropietario ? 'disabled' : ''}
+          class="flex-1 bg-white border border-slate-200 focus:border-blue-600 disabled:bg-transparent disabled:border-transparent rounded-lg px-2.5 py-1 text-xs font-bold uppercase text-slate-800 outline-none">
+        <div class="flex items-center gap-1.5 shrink-0">
+          ${esPropietario ? `<span class="text-[10px] font-semibold text-slate-400 px-2">Titular fijo</span>` : `
+            <button onclick="actualizarCategoriaResidente(${cat.id}, '${nombreSafe}')"
+              class="text-blue-600 hover:bg-blue-50 font-bold text-[11px] px-2.5 py-1 rounded-lg transition-all">
+              Guardar
+            </button>
+            <button onclick="eliminarCategoriaResidente(${cat.id}, '${nombreSafe}')"
+              class="text-slate-400 hover:text-rose-600 hover:bg-rose-50 font-semibold text-[11px] px-2 py-1 rounded-lg transition-all">
+              Eliminar
+            </button>
+          `}
+        </div>
+      </div>
+    `;
+  });
+
+  cont.innerHTML = html;
+}
+
+async function crearCategoriaResidente() {
+  const input = document.getElementById('inputNuevaCategoria');
+  const nombre = (input?.value || '').trim().toUpperCase();
+  if (!nombre) return;
+
+  if (categoriasResidentesCache.some(c => c.nombre.toUpperCase() === nombre)) {
+    alert("Esa categoría ya existe.");
+    return;
+  }
+
+  const nuevoOrden = categoriasResidentesCache.length + 1;
+  const { data, error } = await supabaseClient
+    .from('categorias_residentes')
+    .insert([{ nombre, orden: nuevoOrden }])
+    .select()
+    .single();
+
+  if (error) {
+    alert("Error al crear categoría en Supabase (¿Ya ejecutaste el SQL de categorias_residentes?): " + error.message);
+    return;
+  }
+
+  categoriasResidentesCache.push(data);
+  input.value = '';
+  poblarSelectNuevoParentesco();
+  renderizarListaCategoriasModal();
+}
+
+async function actualizarCategoriaResidente(idCat, nombreAnterior) {
+  const input = document.getElementById(`editCatNombre_${idCat}`);
+  const nuevoNombre = (input?.value || '').trim().toUpperCase();
+  if (!nuevoNombre || nuevoNombre === nombreAnterior) return;
+
+  const { error } = await supabaseClient
+    .from('categorias_residentes')
+    .update({ nombre: nuevoNombre })
+    .eq('id', idCat);
+
+  if (error) {
+    alert("Error al renombrar categoría: " + error.message);
+    return;
+  }
+
+  // Actualizar en caché local (y en cascada a los residentes en memoria)
+  const catObj = categoriasResidentesCache.find(c => c.id === idCat);
+  if (catObj) catObj.nombre = nuevoNombre;
+
+  directorioDataCache.forEach(casa => {
+    (casa.residentes || []).forEach(r => {
+      if ((r.parentesco || '').toUpperCase() === nombreAnterior) {
+        r.parentesco = nuevoNombre;
+      }
+    });
+  });
+
+  poblarSelectNuevoParentesco();
+  renderizarListaCategoriasModal();
+  renderizarTablaDirectorio();
+}
+
+async function eliminarCategoriaResidente(idCat, nombreCat) {
+  if (!confirm(`¿Eliminar la categoría "${nombreCat}"?`)) return;
+
+  const { error } = await supabaseClient
+    .from('categorias_residentes')
+    .delete()
+    .eq('id', idCat);
+
+  if (error) {
+    alert("No se puede eliminar porque hay residentes usando esta categoría o hubo un error: " + error.message);
+    return;
+  }
+
+  categoriasResidentesCache = categoriasResidentesCache.filter(c => c.id !== idCat);
+  poblarSelectNuevoParentesco();
+  renderizarListaCategoriasModal();
+}
+
+
