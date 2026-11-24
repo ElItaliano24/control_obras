@@ -81,7 +81,7 @@
       <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-4">
 
         <!-- Selector táctil de modo (Pills) -->
-        <div class="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-xl border border-slate-300">
+        <div class="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl border border-slate-300">
           <button id="btnModoSctr" type="button" onclick="setSearchMode('sctr')"
             class="py-2.5 px-1.5 rounded-lg text-[11px] font-black transition-all flex items-center justify-center gap-1 bg-blue-600 text-white shadow-md shadow-blue-600/20">
             <span>👷‍♂️ OBRAS</span>
@@ -97,7 +97,8 @@
             <span>🌿 VERDE</span>
           </button>
 
-          <button id="btnModoVisita" type="button" onclick="setSearchMode('visita')"
+          <!-- Oculto temporalmente hasta habilitar API -->
+          <button id="btnModoVisita" type="button" onclick="setSearchMode('visita')" style="display: none;"
             class="py-2.5 px-1.5 rounded-lg text-[11px] font-black transition-all flex items-center justify-center gap-1 bg-transparent text-slate-800 hover:text-black">
             <span>🚗 VISITA</span>
           </button>
@@ -163,7 +164,7 @@
       </div>
 
       <!-- Filtros rápidos de categoría con contadores (Alto contraste) -->
-      <div class="grid grid-cols-5 gap-1 p-1 bg-slate-200 border-2 border-slate-400 rounded-xl text-[11px]">
+      <div class="grid grid-cols-4 gap-1 p-1 bg-slate-200 border-2 border-slate-400 rounded-xl text-[11px]">
         <button id="pillFiltroTodos" onclick="setFiltroEnObra('TODOS')"
           class="py-2 px-1 rounded-lg transition-all text-center bg-white border border-slate-400 text-slate-950 shadow-md font-black">
           Todos (<span id="cntFiltroTodos">0</span>)
@@ -180,7 +181,7 @@
           class="py-2 px-1 rounded-lg transition-all text-center text-slate-900 hover:text-black font-extrabold">
           Verde (<span id="cntFiltroVerde">0</span>)
         </button>
-        <button id="pillFiltroVisita" onclick="setFiltroEnObra('VISITA')"
+        <button id="pillFiltroVisita" onclick="setFiltroEnObra('VISITA')" style="display: none;"
           class="py-2 px-1 rounded-lg transition-all text-center text-slate-900 hover:text-black font-extrabold">
           Visita (<span id="cntFiltroVisita">0</span>)
         </button>
