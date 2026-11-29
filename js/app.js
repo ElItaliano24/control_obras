@@ -3,7 +3,8 @@
 let currentValidatedWorkers = [];
 let currentSearchMode = 'sctr'; // 'sctr', 'celeste', 'verde' o 'visita'
 let isRegistering = false;
-let listaDirectorioPropietarios = []; // Cache de propietarios para la lupa de Visitas
+let listaDirectorioPropietarios = []; // Cache de residentes para la lupa (Visitas, Celestes, Verdes)
+let mapaTitularesPorCasa = {}; // Cache de titular oficial (PROPIETARIO) por codigo_casa
 let currentVisitaData = null;
 let currentVisitaPropietario = null;
 
@@ -188,96 +189,80 @@ async function validarDNI() {
         tipo_registro: 'SCTR'
       }));
     }
-  } else if (currentSearchMode === 'celeste') {
-    // 2. BÚSQUEDA CELESTES (Por Código Fotocheck)
-    const { data: workersData } = await supabaseClient
-      .from('trabajadores_particulares')
-      .select('*, directorio ( residentes ( nombre_completo, parentesco, activo ) )')
-      .eq('codigo_fotocheck', query);
+  } else if (currentSearchMode === 'celeste' || currentSearchMode === 'verde') {
+    const esVerde = (currentSearchMode === 'verde');
+    const tabla = esVerde ? 'trabajadores_verdes' : 'trabajadores_particulares';
+    const tipoRegistro = esVerde ? 'VERDE' : 'CELESTE';
+
+    // BÚSQUEDA CELESTES / VERDES (Datos del carnet + Top 3 Casas Frecuentes del Historial)
+    const [{ data: workersData }, { data: historialCarnet }] = await Promise.all([
+      supabaseClient
+        .from(tabla)
+        .select('codigo_fotocheck, dni, nombre_completo')
+        .eq('codigo_fotocheck', query)
+        .limit(1),
+      supabaseClient
+        .from('historial_ingresos')
+        .select('codigo_casa, propietario')
+        .eq('codigo_carnet', query)
+        .not('codigo_casa', 'is', null)
+        .order('created_at', { ascending: false })
+        .limit(100)
+    ]);
 
     if (workersData && workersData.length > 0) {
-      const datosBase = workersData[0];
-
-      // Siempre insertamos PRIMERO la opción comodín
-      workersList = [{
-        dni: datosBase.dni || '---',
-        nombre_completo: datosBase.nombre_completo,
-        codigo_casa: null,
-        propietario: "Sin casa asignada",
-        codigo_fotocheck: datosBase.codigo_fotocheck,
-        tipo_registro: 'CELESTE',
-        es_comodin: true
-      }];
-
-      // Luego agregamos las casas asignadas
-      workersData.forEach(worker => {
-        const propietarioReal = obtenerTitularDeCasa(worker.directorio, worker.codigo_casa);
-        if (propietarioReal && propietarioReal !== "Sin casa asignada") {
-          workersList.push({
-            dni: worker.dni || '---',
-            nombre_completo: worker.nombre_completo,
-            codigo_casa: worker.codigo_casa,
-            propietario: propietarioReal,
-            codigo_fotocheck: worker.codigo_fotocheck,
-            tipo_registro: 'CELESTE',
-            es_comodin: false
-          });
-        }
-      });
-    }
-  } else if (currentSearchMode === 'verde') {
-    // 3. BÚSQUEDA VERDES (Por Código Fotocheck 'V...')
-    const { data: verdesData } = await supabaseClient
-      .from('trabajadores_verdes')
-      .select('*')
-      .eq('codigo_fotocheck', query);
-
-    if (verdesData && verdesData.length > 0) {
-      const datosBase = verdesData[0];
-
-      // Comodín al inicio
-      workersList.push({
-        dni: datosBase.dni || '---',
-        nombre_completo: datosBase.nombre_completo,
-        codigo_casa: null,
-        propietario: "Sin casa asignada",
-        codigo_fotocheck: datosBase.codigo_fotocheck,
-        tipo_registro: 'VERDE',
-        es_comodin: true
-      });
-
-      // Casas reales de todos los Celestes asociados
-      for (const verde of verdesData) {
-        if (verde.codigo_celeste) {
-          const { data: celesteData } = await supabaseClient
-            .from('trabajadores_particulares')
-            .select('codigo_casa, directorio ( residentes ( nombre_completo, parentesco, activo ) )')
-            .eq('codigo_fotocheck', verde.codigo_celeste);
-
-          if (celesteData) {
-            celesteData.forEach(c => {
-              const propietarioReal = obtenerTitularDeCasa(c.directorio, c.codigo_casa);
-              if (propietarioReal && propietarioReal !== "Sin casa asignada") {
-                if (!workersList.some(w => w.propietario === propietarioReal)) {
-                  workersList.push({
-                    dni: verde.dni || '---',
-                    nombre_completo: verde.nombre_completo,
-                    codigo_casa: c.codigo_casa,
-                    propietario: propietarioReal,
-                    codigo_fotocheck: verde.codigo_fotocheck,
-                    tipo_registro: 'VERDE',
-                    es_comodin: false
-                  });
-                }
-              }
-            });
-          }
-        }
-      }
+      workersList = construirTop3YComodin(workersData[0], historialCarnet || [], tipoRegistro);
     }
   }
 
   renderResultadoCard(workersList, query);
+}
+
+function construirTop3YComodin(datosBase, historialRows, tipoRegistro) {
+  const lista = [];
+  const conteoCasas = {};
+
+  historialRows.forEach(h => {
+    const cod = (h.codigo_casa || '').trim().toUpperCase();
+    const prop = (h.propietario || '').trim();
+    if (!cod || !prop || prop === 'Sin casa asignada') return;
+
+    if (!conteoCasas[cod]) {
+      const titularOficial = mapaTitularesPorCasa[cod] || prop;
+      conteoCasas[cod] = { codigo_casa: cod, propietario: titularOficial, veces: 0 };
+    }
+    conteoCasas[cod].veces++;
+  });
+
+  const top3Frecuentes = Object.values(conteoCasas)
+    .sort((a, b) => b.veces - a.veces)
+    .slice(0, 3);
+
+  top3Frecuentes.forEach(item => {
+    lista.push({
+      dni: datosBase.dni || '---',
+      nombre_completo: datosBase.nombre_completo,
+      codigo_casa: item.codigo_casa,
+      propietario: item.propietario,
+      codigo_fotocheck: datosBase.codigo_fotocheck,
+      tipo_registro: tipoRegistro,
+      es_comodin: false,
+      veces_ingreso: item.veces
+    });
+  });
+
+  // Al final insertamos la opción con Lupa / Sin casa asignada
+  lista.push({
+    dni: datosBase.dni || '---',
+    nombre_completo: datosBase.nombre_completo,
+    codigo_casa: null,
+    propietario: "Sin casa asignada",
+    codigo_fotocheck: datosBase.codigo_fotocheck,
+    tipo_registro: tipoRegistro,
+    es_comodin: true
+  });
+
+  return lista;
 }
 
 function togglePlaca(index) {
@@ -363,23 +348,19 @@ function renderResultadoCard(workersList, query) {
 
   currentValidatedWorkers = workersList;
 
-  let textoBadgeHeader = '👷‍♂️ Personal de Obra';
-  let estiloBadgeHeader = 'bg-blue-100 text-blue-800 border-blue-300';
-
-  if (tipoRegistro === 'CELESTE') {
-    textoBadgeHeader = `💳 ${workersList[0].codigo_fotocheck}`;
-    estiloBadgeHeader = 'bg-sky-100 text-sky-800 border-sky-300';
-  } else if (tipoRegistro === 'VERDE') {
-    textoBadgeHeader = `🌿 ${workersList[0].codigo_fotocheck}`;
-    estiloBadgeHeader = 'bg-emerald-100 text-emerald-800 border-emerald-300';
+  let badgeHeaderHtml = '';
+  if (tipoRegistro === 'SCTR') {
+    badgeHeaderHtml = `
+      <span class="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase mb-1 border bg-blue-100 text-blue-800 border-blue-300">
+        👷‍♂️ Personal de Obra
+      </span>
+    `;
   }
 
   let htmlContent = `
     <div class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-md animate-pop">
       <div class="text-center border-b border-slate-100 pb-3">
-        <span class="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase mb-1 border ${estiloBadgeHeader}">
-          ${textoBadgeHeader}
-        </span>
+        ${badgeHeaderHtml}
         <span class="text-slate-900 font-black text-lg leading-tight block">${nombreTrabajador}</span>
       </div>
       <h3 class="text-center font-bold text-[13px] text-slate-800">¿A qué casa ingresa hoy?</h3>
@@ -387,97 +368,12 @@ function renderResultadoCard(workersList, query) {
   `;
 
   workersList.forEach((worker, index) => {
-    // A: VERDE
-    if (tipoRegistro === 'VERDE') {
-      if (worker.propietario === "Sin casa asignada" || worker.es_comodin) {
-        htmlContent += `
-          <div class="bg-amber-50 border-2 border-amber-300 border-dashed rounded-xl p-3.5 space-y-2 mb-2">
-            <div class="flex items-center gap-2">
-              <span class="w-2.5 h-2.5 rounded-full bg-amber-500 shadow-sm"></span>
-              <span class="font-extrabold text-[13px] text-amber-900">Sin casa asignada</span>
-            </div>
-            <div class="flex justify-end mb-2 mt-1">
-              <button onclick="togglePlaca(${index})" class="w-1/2 bg-white border-2 border-amber-500 text-amber-900 font-extrabold py-2 px-2 rounded-lg text-[10px] flex items-center justify-center gap-1.5 shadow-sm active:bg-amber-100 active:scale-95 transition-all uppercase tracking-wide">
-                <img src="iconos/carro.svg" class="w-4 h-4" style="filter: invert(41%) sepia(85%) saturate(1021%) hue-rotate(1deg) brightness(97%) contrast(93%);" alt="Auto">
-                AGREGAR PLACA
-              </button>
-            </div>
-            <div id="contenedorPlaca_${index}" class="hidden mb-3 transition-all">
-              <input type="text" id="placaInput_${index}" placeholder="PLACA (ABC123)" class="w-full bg-white border-2 border-amber-500 rounded-lg px-3 py-2.5 text-center text-sm font-black text-slate-900 placeholder-slate-400 focus:bg-amber-50 focus:outline-none uppercase tracking-widest shadow-inner">
-            </div>
-            <button id="btnIngreso_${index}" onclick="confirmarIngreso(${index}, this)" class="w-full bg-amber-500 hover:bg-amber-600 active:scale-[0.98] text-amber-950 font-extrabold py-2.5 rounded-lg shadow-sm shadow-amber-500/30 text-xs transition-all tracking-wide uppercase disabled:opacity-60 disabled:cursor-not-allowed">
-              REGISTRAR INGRESO
-            </button>
-          </div>
-        `;
-      } else {
-        htmlContent += `
-          <div class="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3.5 space-y-2">
-            <div class="flex items-center gap-2">
-              <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-sm"></span>
-              <span class="font-extrabold text-[13px] text-emerald-950">${worker.propietario}</span>
-            </div>
-            <div class="flex justify-end mb-2 mt-1">
-              <button onclick="togglePlaca(${index})" class="w-1/2 bg-white border-2 border-emerald-600 text-emerald-900 font-extrabold py-2 px-2 rounded-lg text-[10px] flex items-center justify-center gap-1.5 shadow-sm active:bg-emerald-100 active:scale-95 transition-all uppercase tracking-wide">
-                <img src="iconos/carro.svg" class="w-4 h-4" style="filter: invert(32%) sepia(80%) saturate(1200%) hue-rotate(120deg) brightness(92%) contrast(98%);" alt="Auto">
-                AGREGAR PLACA
-              </button>
-            </div>
-            <div id="contenedorPlaca_${index}" class="hidden mb-3 transition-all">
-              <input type="text" id="placaInput_${index}" placeholder="PLACA (ABC123)" class="w-full bg-white border-2 border-emerald-600 rounded-lg px-3 py-2.5 text-center text-sm font-black text-slate-900 placeholder-slate-400 focus:bg-emerald-50 focus:outline-none uppercase tracking-widest shadow-inner">
-            </div>
-            <button id="btnIngreso_${index}" onclick="confirmarIngreso(${index}, this)" class="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-extrabold py-2.5 rounded-lg shadow-sm shadow-emerald-600/20 text-xs transition-all tracking-wide uppercase disabled:opacity-60 disabled:cursor-not-allowed">
-              REGISTRAR INGRESO
-            </button>
-          </div>
-        `;
-      }
-    // B: CELESTE
-    } else if (tipoRegistro === 'CELESTE') {
-      if (worker.es_comodin) {
-        htmlContent += `
-          <div class="bg-amber-50 border-2 border-amber-300 border-dashed rounded-xl p-3.5 space-y-2 mb-2">
-            <div class="flex items-center gap-2">
-              <span class="w-2.5 h-2.5 rounded-full bg-amber-500 shadow-sm"></span>
-              <span class="font-extrabold text-[13px] text-amber-900">Sin casa asignada</span>
-            </div>
-            <div class="flex justify-end mb-2 mt-1">
-              <button onclick="togglePlaca(${index})" class="w-1/2 bg-white border-2 border-amber-500 text-amber-900 font-extrabold py-2 px-2 rounded-lg text-[10px] flex items-center justify-center gap-1.5 shadow-sm active:bg-amber-100 active:scale-95 transition-all uppercase tracking-wide">
-                <img src="iconos/carro.svg" class="w-4 h-4" style="filter: invert(41%) sepia(85%) saturate(1021%) hue-rotate(1deg) brightness(97%) contrast(93%);" alt="Auto">
-                AGREGAR PLACA
-              </button>
-            </div>
-            <div id="contenedorPlaca_${index}" class="hidden mb-3 transition-all">
-              <input type="text" id="placaInput_${index}" placeholder="PLACA (ABC123)" class="w-full bg-white border-2 border-amber-500 rounded-lg px-3 py-2.5 text-center text-sm font-black text-slate-900 placeholder-slate-400 focus:bg-amber-50 focus:outline-none uppercase tracking-widest shadow-inner">
-            </div>
-            <button id="btnIngreso_${index}" onclick="confirmarIngreso(${index}, this)" class="w-full bg-amber-500 hover:bg-amber-600 active:scale-[0.98] text-amber-950 font-extrabold py-2.5 rounded-lg shadow-sm shadow-amber-500/30 text-xs transition-all tracking-wide uppercase disabled:opacity-60 disabled:cursor-not-allowed">
-              REGISTRAR INGRESO
-            </button>
-          </div>
-        `;
-      } else {
-        htmlContent += `
-          <div class="bg-sky-50/60 border border-sky-200 rounded-xl p-3.5 space-y-2">
-            <div class="flex items-center gap-2">
-              <span class="w-2.5 h-2.5 rounded-full bg-sky-500 shadow-sm"></span>
-              <span class="font-extrabold text-[13px] text-sky-950">${worker.propietario}</span>
-            </div>
-            <div class="flex justify-end mb-2 mt-1">
-              <button onclick="togglePlaca(${index})" class="w-1/2 bg-white border-2 border-blue-600 text-blue-800 font-extrabold py-2 px-2 rounded-lg text-[10px] flex items-center justify-center gap-1.5 shadow-sm active:bg-blue-50 active:scale-95 transition-all uppercase tracking-wide">
-                <img src="iconos/carro.svg" class="w-4 h-4" style="filter: invert(27%) sepia(91%) saturate(2352%) hue-rotate(213deg) brightness(93%) contrast(97%);" alt="Auto">
-                AGREGAR PLACA
-              </button>
-            </div>
-            <div id="contenedorPlaca_${index}" class="hidden mb-3 transition-all">
-              <input type="text" id="placaInput_${index}" placeholder="PLACA (ABC123)" class="w-full bg-white border-2 border-blue-600 rounded-lg px-3 py-2.5 text-center text-sm font-black text-slate-900 placeholder-slate-500 focus:bg-blue-50 focus:outline-none uppercase tracking-widest shadow-inner">
-            </div>
-            <button id="btnIngreso_${index}" onclick="confirmarIngreso(${index}, this)" class="w-full bg-sky-600 hover:bg-sky-700 active:scale-[0.98] text-white font-extrabold py-2.5 rounded-lg shadow-sm shadow-sky-600/20 text-xs transition-all tracking-wide uppercase disabled:opacity-60 disabled:cursor-not-allowed">
-              REGISTRAR INGRESO
-            </button>
-          </div>
-        `;
-      }
-    // C: SCTR (OBRAS)
+    // A: CELESTE o VERDE (comparten Top 3 casas frecuentes + Lupa opcional)
+    if (tipoRegistro === 'CELESTE' || tipoRegistro === 'VERDE') {
+      htmlContent += worker.es_comodin
+        ? renderComodinConLupaCard(index, tipoRegistro)
+        : renderTarjetaFrecuenteWorker(worker, index, tipoRegistro);
+    // B: SCTR (OBRAS)
     } else {
       const diasRestantes = calcularDiasRestantesSctr(worker.fecha_vencimiento, hoy);
 
@@ -528,6 +424,125 @@ function renderResultadoCard(workersList, query) {
 
   htmlContent += `</div></div>`;
   container.innerHTML = htmlContent;
+}
+
+function renderComodinConLupaCard(index, tipoRegistro) {
+  const esVerde = (tipoRegistro === 'VERDE');
+  const contexto = esVerde ? 'verde' : 'celeste';
+  const sufijoId = esVerde ? 'Verde' : 'Celeste';
+  const boxCls = esVerde ? 'bg-emerald-50 border-emerald-400 text-emerald-700' : 'bg-sky-50 border-sky-400 text-sky-700';
+  const btnQuitarCls = esVerde ? 'text-emerald-800 border-emerald-300 hover:bg-emerald-100' : 'text-sky-800 border-sky-300 hover:bg-sky-100';
+  const focusBorder = esVerde ? 'focus:border-emerald-600' : 'focus:border-sky-600';
+
+  const tituloOtraCasa = index > 0
+    ? `<div class="flex items-center justify-between px-1 pt-2">
+         <span class="text-[11px] font-extrabold uppercase tracking-wider text-amber-800">¿Va a otra casa?</span>
+       </div>`
+    : '';
+
+  return `
+    ${tituloOtraCasa}
+    <div id="${contexto}ComodinCard_${index}" class="bg-amber-50 border-2 border-amber-300 border-dashed rounded-xl p-3.5 space-y-2.5 mb-2">
+      <div id="${contexto}DefaultHeader_${index}" class="flex items-center gap-2">
+        <span class="w-2.5 h-2.5 rounded-full bg-amber-500 shadow-sm"></span>
+        <span class="font-extrabold text-[13px] text-amber-900">Sin casa asignada</span>
+      </div>
+
+      <!-- Caja cuando se elige una casa desde la lupa -->
+      <div id="${contexto}PropietarioSeleccionadoBox" class="hidden ${boxCls} border-2 rounded-xl p-2.5 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <span class="text-[10px] font-black uppercase block">✓ Casa asignada</span>
+          <strong id="${contexto}NombrePropietarioElegido" class="text-xs font-black text-slate-900 block leading-snug break-words"></strong>
+        </div>
+        <button type="button" onclick="cambiarPropietarioLupa('${contexto}')"
+          class="text-[11px] font-extrabold bg-white border ${btnQuitarCls} px-2.5 py-1 rounded-lg shrink-0">
+          Quitar
+        </button>
+      </div>
+
+      <!-- Selector de dirección cuando el residente tiene 2 o más casas -->
+      <div id="${contexto}SelectorCasaMultipleBox" class="hidden"></div>
+
+      <!-- Buscador con Lupa opcional -->
+      <div id="${contexto}BuscadorPropietarioWrapper" class="space-y-1.5">
+        <div class="relative">
+          <input type="text" id="inputBuscarPropietario${sufijoId}" oninput="filtrarPropietariosLupa('${contexto}')" autocomplete="off"
+            placeholder="Buscar propietario, cónyuge o familiar..."
+            class="w-full bg-white border-2 border-amber-300 ${focusBorder} rounded-xl pl-9 pr-8 py-2 text-xs text-slate-900 font-bold placeholder-slate-400 focus:outline-none shadow-sm">
+          <svg class="w-4 h-4 text-slate-400 absolute left-3 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+          </svg>
+          <button type="button" id="btnLimpiarLupa${sufijoId}" onclick="limpiarLupaPropietario('${contexto}')"
+            class="hidden absolute right-2 top-1.5 p-1 text-slate-400 hover:text-slate-700 text-xs">
+            ✕
+          </button>
+        </div>
+        <div id="listaResultadosPropietarios${sufijoId}" class="max-h-44 overflow-y-auto bg-white border border-slate-300 rounded-xl divide-y divide-slate-100 shadow-inner hidden"></div>
+      </div>
+
+      <div class="flex justify-end mb-2 mt-1">
+        <button onclick="togglePlaca(${index})" class="w-1/2 bg-white border-2 border-amber-500 text-amber-900 font-extrabold py-2 px-2 rounded-lg text-[10px] flex items-center justify-center gap-1.5 shadow-sm active:bg-amber-100 active:scale-95 transition-all uppercase tracking-wide">
+          <img src="iconos/carro.svg" class="w-4 h-4" style="filter: invert(41%) sepia(85%) saturate(1021%) hue-rotate(1deg) brightness(97%) contrast(93%);" alt="Auto">
+          AGREGAR PLACA
+        </button>
+      </div>
+      <div id="contenedorPlaca_${index}" class="hidden mb-3 transition-all">
+        <input type="text" id="placaInput_${index}" placeholder="PLACA (ABC123)" class="w-full bg-white border-2 border-amber-500 rounded-lg px-3 py-2.5 text-center text-sm font-black text-slate-900 placeholder-slate-400 focus:bg-amber-50 focus:outline-none uppercase tracking-widest shadow-inner">
+      </div>
+      <button id="btnIngreso_${index}" onclick="confirmarIngreso(${index}, this)" class="w-full bg-amber-500 hover:bg-amber-600 active:scale-[0.98] text-amber-950 font-extrabold py-2.5 rounded-lg shadow-sm shadow-amber-500/30 text-xs transition-all tracking-wide uppercase disabled:opacity-60 disabled:cursor-not-allowed">
+        REGISTRAR INGRESO
+      </button>
+    </div>
+  `;
+}
+
+function renderTarjetaFrecuenteWorker(worker, index, tipoRegistro) {
+  const esVerde = (tipoRegistro === 'VERDE');
+  const tituloCls = esVerde ? 'text-emerald-800' : 'text-sky-800';
+  const badgeCls = esVerde ? 'text-emerald-700 bg-emerald-100 border-emerald-200' : 'text-sky-700 bg-sky-100 border-sky-200';
+  const cardCls = esVerde ? 'bg-emerald-50/60 border-emerald-200' : 'bg-sky-50/60 border-sky-200';
+  const dotCls = esVerde ? 'bg-emerald-500' : 'bg-sky-500';
+  const textCls = esVerde ? 'text-emerald-950' : 'text-sky-950';
+  const btnPlacaCls = esVerde ? 'border-emerald-600 text-emerald-900 active:bg-emerald-100' : 'border-blue-600 text-blue-800 active:bg-blue-50';
+  const inputPlacaCls = esVerde ? 'border-emerald-600 focus:bg-emerald-50' : 'border-blue-600 focus:bg-blue-50';
+  const filtroImg = esVerde
+    ? 'filter: invert(32%) sepia(80%) saturate(1200%) hue-rotate(120deg) brightness(92%) contrast(98%);'
+    : 'filter: invert(27%) sepia(91%) saturate(2352%) hue-rotate(213deg) brightness(93%) contrast(97%);';
+  const btnRegCls = esVerde ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20' : 'bg-sky-600 hover:bg-sky-700 shadow-sky-600/20';
+
+  const tituloHtml = index === 0
+    ? `<div class="flex items-center justify-between px-1">
+         <span class="text-[11px] font-extrabold uppercase tracking-wider ${tituloCls}">Casas frecuentes (Top 3)</span>
+       </div>`
+    : '';
+  const badgeVeces = worker.veces_ingreso > 0
+    ? `<span class="text-[10px] font-bold ${badgeCls} border px-2 py-0.5 rounded-full shrink-0">${worker.veces_ingreso} ${worker.veces_ingreso === 1 ? 'ingreso' : 'ingresos'}</span>`
+    : '';
+
+  return `
+    ${tituloHtml}
+    <div class="${cardCls} border rounded-xl p-3.5 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-2.5 h-2.5 rounded-full ${dotCls} shadow-sm shrink-0"></span>
+          <span class="font-extrabold text-[13px] ${textCls} leading-snug break-words">${worker.propietario}</span>
+        </div>
+        ${badgeVeces}
+      </div>
+      <div class="flex justify-end mb-2 mt-1">
+        <button onclick="togglePlaca(${index})" class="w-1/2 bg-white border-2 ${btnPlacaCls} font-extrabold py-2 px-2 rounded-lg text-[10px] flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all uppercase tracking-wide">
+          <img src="iconos/carro.svg" class="w-4 h-4" style="${filtroImg}" alt="Auto">
+          AGREGAR PLACA
+        </button>
+      </div>
+      <div id="contenedorPlaca_${index}" class="hidden mb-3 transition-all">
+        <input type="text" id="placaInput_${index}" placeholder="PLACA (ABC123)" class="w-full bg-white border-2 ${inputPlacaCls} rounded-lg px-3 py-2.5 text-center text-sm font-black text-slate-900 placeholder-slate-400 focus:outline-none uppercase tracking-widest shadow-inner">
+      </div>
+      <button id="btnIngreso_${index}" onclick="confirmarIngreso(${index}, this)" class="w-full ${btnRegCls} active:scale-[0.98] text-white font-extrabold py-2.5 rounded-lg shadow-sm text-xs transition-all tracking-wide uppercase disabled:opacity-60 disabled:cursor-not-allowed">
+        REGISTRAR INGRESO
+      </button>
+    </div>
+  `;
 }
 
 // Confirmar e insertar registro de ingreso
@@ -655,13 +670,16 @@ async function cargarDirectorioPropietarios() {
       }
     }
 
-    // Obtener el titular de cada casa directamente desde residentes
+    // Obtener el titular oficial (PROPIETARIO) de cada casa directamente desde residentes
     const titularesPorCasa = {};
     acumulados.forEach(r => {
-      if ((r.parentesco || '').toUpperCase().trim() === 'PROPIETARIO' && r.nombre_completo) {
+      if ((r.parentesco || '').toUpperCase().trim() === 'PROPIETARIO' && r.nombre_completo && r.codigo_casa) {
+        const codNorm = r.codigo_casa.trim().toUpperCase();
         titularesPorCasa[r.codigo_casa] = r.nombre_completo.trim();
+        titularesPorCasa[codNorm] = r.nombre_completo.trim();
       }
     });
+    mapaTitularesPorCasa = titularesPorCasa;
 
     // Agrupar por residente para que si tiene 2 o más casas aparezca una sola vez en la lupa
     const gruposMap = {};
@@ -927,10 +945,56 @@ function renderVisitaCard(datosVisita) {
   }
 }
 
+function obtenerConfigLupa(contexto) {
+  if (contexto === 'celeste' || contexto === 'verde') {
+    const esVerde = (contexto === 'verde');
+    const sufijo = esVerde ? 'Verde' : 'Celeste';
+    return {
+      contexto,
+      accentText: esVerde ? 'text-emerald-700' : 'text-sky-700',
+      accentBgSoft: esVerde ? 'bg-emerald-50' : 'bg-sky-50',
+      accentHoverBg: esVerde ? 'hover:bg-emerald-50' : 'hover:bg-sky-50',
+      accentActiveBg: esVerde ? 'active:bg-emerald-100' : 'active:bg-sky-100',
+      accentBorder: esVerde ? 'border-emerald-200' : 'border-sky-200',
+      accentBorderStrong: esVerde ? 'border-emerald-300' : 'border-sky-300',
+      multiHoverBg: esVerde ? 'hover:bg-emerald-100' : 'hover:bg-sky-100',
+      inputId: `inputBuscarPropietario${sufijo}`,
+      listaId: `listaResultadosPropietarios${sufijo}`,
+      btnLimpiarId: `btnLimpiarLupa${sufijo}`,
+      wrapperId: `${contexto}BuscadorPropietarioWrapper`,
+      multiBoxId: `${contexto}SelectorCasaMultipleBox`,
+      selectedBoxId: `${contexto}PropietarioSeleccionadoBox`,
+      selectedNameId: `${contexto}NombrePropietarioElegido`
+    };
+  }
+  return {
+    contexto: 'visita',
+    accentText: 'text-purple-700',
+    accentBgSoft: 'bg-purple-50',
+    accentHoverBg: 'hover:bg-purple-50',
+    accentActiveBg: 'active:bg-purple-100',
+    accentBorder: 'border-purple-200',
+    accentBorderStrong: 'border-purple-300',
+    multiHoverBg: 'hover:bg-purple-100',
+    inputId: 'inputBuscarPropietarioVisita',
+    listaId: 'listaResultadosPropietariosVisita',
+    btnLimpiarId: 'btnLimpiarLupaVisita',
+    wrapperId: 'visitaBuscadorPropietarioWrapper',
+    multiBoxId: 'visitaSelectorCasaMultipleBox',
+    selectedBoxId: 'visitaPropietarioSeleccionadoBox',
+    selectedNameId: 'visitaNombrePropietarioElegido'
+  };
+}
+
 function filtrarPropietariosVisita() {
-  const input = document.getElementById("inputBuscarPropietarioVisita");
-  const listaEl = document.getElementById("listaResultadosPropietariosVisita");
-  const btnLimpiar = document.getElementById("btnLimpiarLupaVisita");
+  filtrarPropietariosLupa('visita');
+}
+
+function filtrarPropietariosLupa(contexto = 'visita') {
+  const cfg = obtenerConfigLupa(contexto);
+  const input = document.getElementById(cfg.inputId);
+  const listaEl = document.getElementById(cfg.listaId);
+  const btnLimpiar = document.getElementById(cfg.btnLimpiarId);
   if (!input || !listaEl) return;
 
   const q = input.value.toLowerCase().trim();
@@ -956,39 +1020,40 @@ function filtrarPropietariosVisita() {
     const esTitular = item.Parentesco === 'PROPIETARIO';
     const variasCasas = item.Casas.length > 1;
     const badgeVarias = variasCasas
-      ? ` <span class="text-[10px] font-black text-purple-700 bg-purple-50 border border-purple-200 px-1.5 py-0.5 rounded ml-1">${item.Casas.length} casas</span>`
+      ? ` <span class="text-[10px] font-black ${cfg.accentText} ${cfg.accentBgSoft} border ${cfg.accentBorder} px-1.5 py-0.5 rounded ml-1">${item.Casas.length} casas</span>`
       : '';
     const subtitulo = esTitular
       ? `<span class="text-[10px] font-bold text-blue-700">PROPIETARIO</span>${badgeVarias}`
-      : `<span class="text-[10px] font-bold text-purple-700">${item.Parentesco || 'RESIDENTE'}</span>${item.Titular ? `<span class="text-[10px] text-slate-500 font-medium"> • Titular: ${item.Titular}</span>` : ''}${badgeVarias}`;
+      : `<span class="text-[10px] font-bold ${cfg.accentText}">${item.Parentesco || 'RESIDENTE'}</span>${item.Titular ? `<span class="text-[10px] text-slate-500 font-medium"> • Titular: ${item.Titular}</span>` : ''}${badgeVarias}`;
 
     return `
       <button type="button"
-        onclick="seleccionarResidenteGrupo(${item.idGrupo})"
-        class="w-full text-left px-3.5 py-2.5 hover:bg-purple-50 active:bg-purple-100 transition-colors flex items-center justify-between gap-2">
+        onclick="seleccionarResidenteGrupo(${item.idGrupo}, '${cfg.contexto}')"
+        class="w-full text-left px-3.5 py-2.5 ${cfg.accentHoverBg} ${cfg.accentActiveBg} transition-colors flex items-center justify-between gap-2">
         <div class="min-w-0">
-          <span class="font-extrabold text-xs text-slate-900 block truncate">${item.Propietario}</span>
-          <span class="block truncate">${subtitulo}</span>
+          <span class="font-extrabold text-xs text-slate-900 block leading-snug break-words">${item.Propietario}</span>
+          <span class="block leading-snug break-words mt-0.5">${subtitulo}</span>
         </div>
-        <span class="text-[10px] font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded shrink-0">Elegir</span>
+        <span class="text-[10px] font-bold ${cfg.accentText} ${cfg.accentBgSoft} border ${cfg.accentBorder} px-2 py-0.5 rounded shrink-0">Elegir</span>
       </button>
     `;
   }).join('');
 }
 
-function seleccionarResidenteGrupo(idGrupo) {
+function seleccionarResidenteGrupo(idGrupo, contexto = 'visita') {
+  const cfg = obtenerConfigLupa(contexto);
   const grupo = listaDirectorioPropietarios[idGrupo];
   if (!grupo || !grupo.Casas || grupo.Casas.length === 0) return;
 
   // Si solo tiene 1 casa, se selecciona directo en un solo toque
   if (grupo.Casas.length === 1) {
-    seleccionarPropietarioVisita(grupo.Casas[0].Codigo, grupo.Propietario);
+    seleccionarPropietarioLupa(cfg.contexto, grupo.Casas[0].Codigo, grupo.Propietario, grupo.Casas[0].UbicacionTexto);
     return;
   }
 
   // Si tiene 2 o más casas, mostramos sus direcciones limpias para que elija a cuál va
-  const wrapEl = document.getElementById("visitaBuscadorPropietarioWrapper");
-  const multiBox = document.getElementById("visitaSelectorCasaMultipleBox");
+  const wrapEl = document.getElementById(cfg.wrapperId);
+  const multiBox = document.getElementById(cfg.multiBoxId);
   if (wrapEl) wrapEl.classList.add("hidden");
   if (!multiBox) return;
 
@@ -998,22 +1063,22 @@ function seleccionarResidenteGrupo(idGrupo) {
     const ubicEsc = casa.UbicacionTexto.replace(/'/g, "\\'");
     return `
       <button type="button"
-        onclick="seleccionarPropietarioVisita('${codEsc}', '${propEsc}', '${ubicEsc}')"
-        class="w-full text-left bg-white hover:bg-purple-100 active:scale-[0.99] border-2 border-purple-300 rounded-xl px-3.5 py-2.5 text-xs font-extrabold text-slate-900 flex items-center justify-between gap-2.5 shadow-sm transition-all">
+        onclick="seleccionarPropietarioLupa('${cfg.contexto}', '${codEsc}', '${propEsc}', '${ubicEsc}')"
+        class="w-full text-left bg-white ${cfg.multiHoverBg} active:scale-[0.99] border-2 ${cfg.accentBorderStrong} rounded-xl px-3.5 py-2.5 text-xs font-extrabold text-slate-900 flex items-center justify-between gap-2.5 shadow-sm transition-all">
         <span class="leading-snug break-words">📍 ${casa.UbicacionTexto}</span>
-        <span class="text-[10px] font-black text-purple-700 shrink-0">Elegir →</span>
+        <span class="text-[10px] font-black ${cfg.accentText} shrink-0">Elegir →</span>
       </button>
     `;
   }).join('');
 
   multiBox.innerHTML = `
-    <div class="bg-purple-50 border-2 border-purple-300 rounded-xl p-3 space-y-2.5">
+    <div class="${cfg.accentBgSoft} border-2 ${cfg.accentBorderStrong} rounded-xl p-3 space-y-2.5">
       <div class="flex items-center justify-between gap-2">
         <div class="min-w-0">
-          <span class="text-[10px] font-black uppercase text-purple-700 block">Tiene ${grupo.Casas.length} propiedades</span>
+          <span class="text-[10px] font-black uppercase ${cfg.accentText} block">Tiene ${grupo.Casas.length} propiedades</span>
           <strong class="text-sm font-black text-slate-900 block leading-snug break-words">${grupo.Propietario}</strong>
         </div>
-        <button type="button" onclick="cambiarPropietarioVisita()"
+        <button type="button" onclick="cambiarPropietarioLupa('${cfg.contexto}')"
           class="text-[11px] font-extrabold text-slate-600 bg-white border border-slate-300 px-2.5 py-1 rounded-lg hover:bg-slate-100 shrink-0">
           Volver
         </button>
@@ -1028,15 +1093,30 @@ function seleccionarResidenteGrupo(idGrupo) {
 }
 
 function seleccionarPropietarioVisita(codigo, nombrePropietario, ubicacionTexto = '') {
-  currentVisitaPropietario = { Codigo: codigo, Propietario: nombrePropietario };
-  const nombreEl = document.getElementById("visitaNombrePropietarioElegido");
-  const boxEl = document.getElementById("visitaPropietarioSeleccionadoBox");
-  const wrapEl = document.getElementById("visitaBuscadorPropietarioWrapper");
-  const multiBox = document.getElementById("visitaSelectorCasaMultipleBox");
+  seleccionarPropietarioLupa('visita', codigo, nombrePropietario, ubicacionTexto);
+}
+
+function seleccionarPropietarioLupa(contexto, codigo, nombrePropietario, ubicacionTexto = '') {
+  const cfg = obtenerConfigLupa(contexto);
+
+  if (cfg.contexto === 'celeste' || cfg.contexto === 'verde') {
+    const idxComodin = (currentValidatedWorkers || []).findIndex(w => w.es_comodin);
+    if (idxComodin !== -1) {
+      currentValidatedWorkers[idxComodin].codigo_casa = codigo;
+      currentValidatedWorkers[idxComodin].propietario = nombrePropietario;
+      const defaultHeader = document.getElementById(`${cfg.contexto}DefaultHeader_${idxComodin}`);
+      if (defaultHeader) defaultHeader.classList.add("hidden");
+    }
+  } else {
+    currentVisitaPropietario = { Codigo: codigo, Propietario: nombrePropietario };
+  }
+
+  const nombreEl = document.getElementById(cfg.selectedNameId);
+  const boxEl = document.getElementById(cfg.selectedBoxId);
+  const wrapEl = document.getElementById(cfg.wrapperId);
+  const multiBox = document.getElementById(cfg.multiBoxId);
   if (nombreEl) {
-    nombreEl.textContent = ubicacionTexto
-      ? `${nombrePropietario} (${ubicacionTexto})`
-      : nombrePropietario;
+    nombreEl.textContent = nombrePropietario;
   }
   if (multiBox) multiBox.classList.add("hidden");
   if (boxEl) boxEl.classList.remove("hidden");
@@ -1044,13 +1124,30 @@ function seleccionarPropietarioVisita(codigo, nombrePropietario, ubicacionTexto 
 }
 
 function cambiarPropietarioVisita() {
-  currentVisitaPropietario = null;
-  const boxEl = document.getElementById("visitaPropietarioSeleccionadoBox");
-  const wrapEl = document.getElementById("visitaBuscadorPropietarioWrapper");
-  const multiBox = document.getElementById("visitaSelectorCasaMultipleBox");
-  const input = document.getElementById("inputBuscarPropietarioVisita");
-  const listaEl = document.getElementById("listaResultadosPropietariosVisita");
-  const btnLimpiar = document.getElementById("btnLimpiarLupaVisita");
+  cambiarPropietarioLupa('visita');
+}
+
+function cambiarPropietarioLupa(contexto = 'visita') {
+  const cfg = obtenerConfigLupa(contexto);
+
+  if (cfg.contexto === 'celeste' || cfg.contexto === 'verde') {
+    const idxComodin = (currentValidatedWorkers || []).findIndex(w => w.es_comodin);
+    if (idxComodin !== -1) {
+      currentValidatedWorkers[idxComodin].codigo_casa = null;
+      currentValidatedWorkers[idxComodin].propietario = "Sin casa asignada";
+      const defaultHeader = document.getElementById(`${cfg.contexto}DefaultHeader_${idxComodin}`);
+      if (defaultHeader) defaultHeader.classList.remove("hidden");
+    }
+  } else {
+    currentVisitaPropietario = null;
+  }
+
+  const boxEl = document.getElementById(cfg.selectedBoxId);
+  const wrapEl = document.getElementById(cfg.wrapperId);
+  const multiBox = document.getElementById(cfg.multiBoxId);
+  const input = document.getElementById(cfg.inputId);
+  const listaEl = document.getElementById(cfg.listaId);
+  const btnLimpiar = document.getElementById(cfg.btnLimpiarId);
   if (boxEl) boxEl.classList.add("hidden");
   if (multiBox) {
     multiBox.classList.add("hidden");
@@ -1063,10 +1160,15 @@ function cambiarPropietarioVisita() {
 }
 
 function limpiarLupaPropietarioVisita() {
-  const input = document.getElementById("inputBuscarPropietarioVisita");
+  limpiarLupaPropietario('visita');
+}
+
+function limpiarLupaPropietario(contexto = 'visita') {
+  const cfg = obtenerConfigLupa(contexto);
+  const input = document.getElementById(cfg.inputId);
   if (input) {
     input.value = "";
-    filtrarPropietariosVisita();
+    filtrarPropietariosLupa(cfg.contexto);
     input.focus();
   }
 }

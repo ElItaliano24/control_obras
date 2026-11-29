@@ -650,42 +650,49 @@ function cambiarVistaDashboard(vista) {
   const vistaIni = document.getElementById('vistaInicio');
   const vistaEst = document.getElementById('vistaEstadisticas');
   const vistaDir = document.getElementById('vistaDirectorio');
-  const btnIni = document.getElementById('navBtnInicio');
-  const btnEst = document.getElementById('navBtnEstadisticas');
-  const btnDir = document.getElementById('navBtnDirectorio');
+  const vistaFoto = document.getElementById('vistaFotochecks');
+
+  const navBtns = {
+    inicio: document.getElementById('navBtnInicio'),
+    estadisticas: document.getElementById('navBtnEstadisticas'),
+    directorio: document.getElementById('navBtnDirectorio'),
+    celestes: document.getElementById('navBtnCelestes'),
+    verdes: document.getElementById('navBtnVerdes')
+  };
 
   const claseActiva = "flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-extrabold transition-all bg-blue-600 text-white shadow-sm shadow-blue-600/20 w-full text-left whitespace-nowrap";
   const claseInactiva = "flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-slate-600 hover:bg-slate-100 hover:text-slate-900 w-full text-left whitespace-nowrap";
 
-  if (vistaIni) vistaIni.classList.add('hidden');
-  if (vistaEst) vistaEst.classList.add('hidden');
-  if (vistaDir) vistaDir.classList.add('hidden');
-
-  if (btnIni) btnIni.className = claseInactiva;
-  if (btnEst) btnEst.className = claseInactiva;
-  if (btnDir) btnDir.className = claseInactiva;
+  [vistaIni, vistaEst, vistaDir, vistaFoto].forEach(v => {
+    if (v) v.classList.add('hidden');
+  });
+  Object.values(navBtns).forEach(btn => {
+    if (btn) btn.className = claseInactiva;
+  });
 
   if (vista === 'directorio') {
     if (vistaDir) vistaDir.classList.remove('hidden');
-    if (btnDir) btnDir.className = claseActiva;
+    if (navBtns.directorio) navBtns.directorio.className = claseActiva;
 
-    // Lazy-Loading: Solo descarga de Supabase la primera vez que entras a Directorio
     if (!directorioCargado) {
       cargarDatosDirectorioYResidentes();
     }
   } else if (vista === 'estadisticas') {
     if (vistaEst) vistaEst.classList.remove('hidden');
-    if (btnEst) btnEst.className = claseActiva;
+    if (navBtns.estadisticas) navBtns.estadisticas.className = claseActiva;
 
-    // Lazy-Loading: Solo descarga de Supabase la primera vez que entras a Estadísticas
     if (!estadisticasCargadas) {
       estadisticasCargadas = true;
       cargarDashboard();
     }
+  } else if (vista === 'celestes' || vista === 'verdes') {
+    if (vistaFoto) vistaFoto.classList.remove('hidden');
+    if (navBtns[vista]) navBtns[vista].className = claseActiva;
+    activarModuloFotochecks(vista);
   } else {
     // Lobby / Inicio (0 consultas)
     if (vistaIni) vistaIni.classList.remove('hidden');
-    if (btnIni) btnIni.className = claseActiva;
+    if (navBtns.inicio) navBtns.inicio.className = claseActiva;
   }
 }
 
@@ -1396,5 +1403,370 @@ async function eliminarCategoriaResidente(idCat, nombreCat) {
   poblarSelectNuevoParentesco();
   renderizarListaCategoriasModal();
 }
+
+// =========================================================================
+// MÓDULO 3 Y 4: CELESTES Y VERDES (CONTROLADOR UNIFICADO ULTRA-LIGERO)
+// =========================================================================
+const FOTOCHECK_CONFIG = {
+  celestes: {
+    tabla: 'trabajadores_particulares',
+    prefijo: 'C',
+    titulo: 'Celestes',
+    subtitulo: 'Gestión de carnets particulares (C...)',
+    singular: 'Celeste'
+  },
+  verdes: {
+    tabla: 'trabajadores_verdes',
+    prefijo: 'V',
+    titulo: 'Verdes',
+    subtitulo: 'Gestión de carnets verdes (V...)',
+    singular: 'Verde'
+  }
+};
+
+const fotochecksCache = { celestes: [], verdes: [] };
+const fotochecksCargado = { celestes: false, verdes: false };
+let fotochecksFiltrados = [];
+let moduloFotocheckActual = 'celestes';
+let paginaActualFotochecks = 1;
+const ITEMS_POR_PAGINA_FOTO = 25;
+let codigoFotocheckEdicion = null;
+
+async function activarModuloFotochecks(tipo) {
+  moduloFotocheckActual = (tipo === 'verdes') ? 'verdes' : 'celestes';
+  const cfg = FOTOCHECK_CONFIG[moduloFotocheckActual];
+
+  const tituloEl = document.getElementById('tituloVistaFotochecks');
+  const subtituloEl = document.getElementById('subtituloVistaFotochecks');
+  const btnNuevoEl = document.getElementById('btnNuevoFotocheck');
+  const inputBuscarEl = document.getElementById('inputBuscarFotochecks');
+
+  if (tituloEl) tituloEl.textContent = cfg.titulo;
+  if (subtituloEl) subtituloEl.textContent = cfg.subtitulo;
+  if (btnNuevoEl) btnNuevoEl.innerHTML = `<span>+ Nuevo ${cfg.singular}</span>`;
+  if (inputBuscarEl) {
+    inputBuscarEl.value = '';
+    inputBuscarEl.placeholder = `Buscar por código (${cfg.prefijo}1, ${cfg.prefijo}10...), nombre o DNI...`;
+  }
+
+  paginaActualFotochecks = 1;
+
+  if (!fotochecksCargado[moduloFotocheckActual]) {
+    await cargarDatosFotochecks(moduloFotocheckActual);
+  } else {
+    actualizarBadgeFotochecks();
+    filtrarTablaFotochecks(true);
+  }
+}
+
+async function cargarDatosFotochecks(tipo) {
+  const cfg = FOTOCHECK_CONFIG[tipo];
+  mostrarCargando(true);
+  const tbody = document.getElementById('tbodyFotochecks');
+  if (tbody) {
+    tbody.innerHTML = `<tr><td colspan="4" class="py-8 text-center text-slate-400 font-semibold">Cargando ${cfg.titulo.toLowerCase()} desde Supabase...</td></tr>`;
+  }
+
+  try {
+    let acumulados = [];
+    let desde = 0;
+    const chunk = 1000;
+    let continuar = true;
+
+    while (continuar) {
+      const { data, error } = await supabaseClient
+        .from(cfg.tabla)
+        .select('id, codigo_fotocheck, nombre_completo, dni')
+        .range(desde, desde + chunk - 1);
+
+      if (error) {
+        console.error(`Error cargando ${cfg.titulo}:`, error);
+        if (tbody) tbody.innerHTML = `<tr><td colspan="4" class="py-8 text-center text-rose-500 font-semibold">Error: ${error.message}</td></tr>`;
+        return;
+      }
+
+      if (!data || data.length === 0) {
+        continuar = false;
+      } else {
+        acumulados = acumulados.concat(data);
+        if (data.length < chunk) continuar = false;
+        else desde += chunk;
+      }
+    }
+
+    // Agrupar por codigo_fotocheck (elimina visualmente duplicados legacy de casas)
+    const mapaUnicos = {};
+    acumulados.forEach(row => {
+      const cod = (row.codigo_fotocheck || '').trim().toUpperCase();
+      if (!cod) return;
+
+      if (!mapaUnicos[cod]) {
+        mapaUnicos[cod] = {
+          codigo_fotocheck: cod,
+          nombre_completo: (row.nombre_completo || '').trim(),
+          dni: (row.dni || '').trim()
+        };
+      } else {
+        if (!mapaUnicos[cod].nombre_completo && row.nombre_completo) {
+          mapaUnicos[cod].nombre_completo = row.nombre_completo.trim();
+        }
+        if (!mapaUnicos[cod].dni && row.dni) {
+          mapaUnicos[cod].dni = row.dni.trim();
+        }
+      }
+    });
+
+    fotochecksCache[tipo] = ordenarFotochecks(Object.values(mapaUnicos));
+    fotochecksCargado[tipo] = true;
+
+    if (moduloFotocheckActual === tipo) {
+      actualizarBadgeFotochecks();
+      filtrarTablaFotochecks(true);
+    }
+  } catch (err) {
+    console.error(`Excepción cargando ${cfg.titulo}:`, err);
+  } finally {
+    mostrarCargando(false);
+  }
+}
+
+function ordenarFotochecks(lista) {
+  return [...lista].sort((a, b) =>
+    (a.codigo_fotocheck || '').localeCompare(b.codigo_fotocheck || '', undefined, {
+      numeric: true,
+      sensitivity: 'base'
+    })
+  );
+}
+
+function actualizarBadgeFotochecks() {
+  const badge = document.getElementById('badgeResumenFotochecks');
+  if (!badge) return;
+  const total = (fotochecksCache[moduloFotocheckActual] || []).length;
+  badge.textContent = `${total} carnets`;
+}
+
+function filtrarTablaFotochecks(resetPage = false) {
+  if (resetPage) paginaActualFotochecks = 1;
+  const q = (document.getElementById('inputBuscarFotochecks')?.value || '').trim().toUpperCase();
+  const lista = fotochecksCache[moduloFotocheckActual] || [];
+
+  fotochecksFiltrados = !q
+    ? lista
+    : lista.filter(item =>
+        (item.codigo_fotocheck || '').toUpperCase().includes(q) ||
+        (item.nombre_completo || '').toUpperCase().includes(q) ||
+        (item.dni || '').toUpperCase().includes(q)
+      );
+
+  renderizarTablaFotochecks();
+}
+
+function cambiarPaginaFotochecks(delta) {
+  const totalPaginas = Math.max(1, Math.ceil(fotochecksFiltrados.length / ITEMS_POR_PAGINA_FOTO));
+  const nueva = paginaActualFotochecks + delta;
+  if (nueva >= 1 && nueva <= totalPaginas) {
+    paginaActualFotochecks = nueva;
+    renderizarTablaFotochecks();
+  }
+}
+
+function renderizarTablaFotochecks() {
+  const tbody = document.getElementById('tbodyFotochecks');
+  const infoPag = document.getElementById('infoPaginacionFotochecks');
+  const btnPrev = document.getElementById('btnPrevFoto');
+  const btnNext = document.getElementById('btnNextFoto');
+  if (!tbody) return;
+
+  const total = fotochecksFiltrados.length;
+  if (total === 0) {
+    tbody.innerHTML = `<tr><td colspan="4" class="py-8 text-center text-slate-400 font-medium">No se encontraron carnets con ese criterio.</td></tr>`;
+    if (infoPag) infoPag.textContent = 'Mostrando 0 de 0';
+    if (btnPrev) btnPrev.disabled = true;
+    if (btnNext) btnNext.disabled = true;
+    return;
+  }
+
+  const totalPaginas = Math.max(1, Math.ceil(total / ITEMS_POR_PAGINA_FOTO));
+  if (paginaActualFotochecks > totalPaginas) paginaActualFotochecks = totalPaginas;
+
+  const inicio = (paginaActualFotochecks - 1) * ITEMS_POR_PAGINA_FOTO;
+  const fin = Math.min(inicio + ITEMS_POR_PAGINA_FOTO, total);
+  const paginaItems = fotochecksFiltrados.slice(inicio, fin);
+
+  if (infoPag) infoPag.textContent = `Mostrando ${inicio + 1}–${fin} de ${total} carnets`;
+  if (btnPrev) btnPrev.disabled = (paginaActualFotochecks <= 1);
+  if (btnNext) btnNext.disabled = (paginaActualFotochecks >= totalPaginas);
+
+  let html = '';
+  paginaItems.forEach(item => {
+    const codEscapado = (item.codigo_fotocheck || '').replace(/'/g, "\\'");
+    html += `
+      <tr class="hover:bg-blue-50/30 transition-colors">
+        <td class="py-3 px-4 align-middle">
+          <span class="inline-block font-bold text-xs px-2.5 py-0.5 rounded-lg border bg-blue-50 text-blue-700 border-blue-200/80">
+            ${item.codigo_fotocheck}
+          </span>
+        </td>
+        <td class="py-3 px-4 align-middle font-semibold text-slate-800">
+          ${item.nombre_completo || '<span class="text-slate-300">—</span>'}
+        </td>
+        <td class="py-3 px-4 align-middle font-medium text-slate-600">
+          ${item.dni || '<span class="text-slate-300">—</span>'}
+        </td>
+        <td class="py-3 px-4 align-middle text-right">
+          <button onclick="abrirModalFotocheck('${codEscapado}')"
+            class="text-blue-600 hover:text-blue-800 hover:bg-blue-50 font-bold text-xs px-2.5 py-1 rounded-lg transition-all">
+            Editar
+          </button>
+        </td>
+      </tr>
+    `;
+  });
+
+  tbody.innerHTML = html;
+}
+
+function abrirModalFotocheck(codigoExistente = null) {
+  const cfg = FOTOCHECK_CONFIG[moduloFotocheckActual];
+  codigoFotocheckEdicion = codigoExistente;
+
+  const tituloEl = document.getElementById('modalFotocheckTitulo');
+  const subEl = document.getElementById('modalFotocheckSubtitulo');
+  const inpCodigo = document.getElementById('inputFotoCodigo');
+  const inpNombre = document.getElementById('inputFotoNombre');
+  const inpDni = document.getElementById('inputFotoDni');
+  const btnEliminar = document.getElementById('btnEliminarFotocheck');
+
+  if (codigoExistente) {
+    const item = (fotochecksCache[moduloFotocheckActual] || []).find(f => f.codigo_fotocheck === codigoExistente);
+    if (!item) return;
+
+    if (tituloEl) tituloEl.textContent = `Editar ${cfg.singular} — ${item.codigo_fotocheck}`;
+    if (subEl) subEl.textContent = `Actualiza los datos directamente en ${cfg.tabla}`;
+    inpCodigo.value = item.codigo_fotocheck;
+    inpNombre.value = item.nombre_completo || '';
+    inpDni.value = item.dni || '';
+    if (btnEliminar) btnEliminar.classList.remove('hidden');
+  } else {
+    if (tituloEl) tituloEl.textContent = `Nuevo ${cfg.singular}`;
+    if (subEl) subEl.textContent = `Se guardará directamente en ${cfg.tabla}`;
+    inpCodigo.value = cfg.prefijo;
+    inpNombre.value = '';
+    inpDni.value = '';
+    if (btnEliminar) btnEliminar.classList.add('hidden');
+  }
+
+  document.getElementById('modalFotocheck').classList.remove('hidden');
+  setTimeout(() => (codigoExistente ? inpNombre : inpCodigo).focus(), 50);
+}
+
+function cerrarModalFotocheck() {
+  document.getElementById('modalFotocheck').classList.add('hidden');
+  codigoFotocheckEdicion = null;
+}
+
+async function guardarFotocheck() {
+  const cfg = FOTOCHECK_CONFIG[moduloFotocheckActual];
+  const codigo = document.getElementById('inputFotoCodigo').value.trim().toUpperCase();
+  const nombre = document.getElementById('inputFotoNombre').value.trim().toUpperCase();
+  const dni = document.getElementById('inputFotoDni').value.trim();
+  const btn = document.getElementById('btnGuardarFotocheck');
+
+  if (!codigo || !nombre) {
+    alert("El código de carnet y el nombre completo son obligatorios.");
+    return;
+  }
+
+  const listaActual = fotochecksCache[moduloFotocheckActual] || [];
+  if (codigo !== codigoFotocheckEdicion && listaActual.some(f => f.codigo_fotocheck === codigo)) {
+    alert(`El código ${codigo} ya existe en ${cfg.titulo}.`);
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Guardando...';
+
+  try {
+    if (codigoFotocheckEdicion) {
+      // Actualiza todas las filas asociadas a ese codigo_fotocheck (compatibilidad pre-limpieza)
+      const { error } = await supabaseClient
+        .from(cfg.tabla)
+        .update({
+          codigo_fotocheck: codigo,
+          nombre_completo: nombre,
+          dni: dni || null
+        })
+        .eq('codigo_fotocheck', codigoFotocheckEdicion);
+
+      if (error) {
+        alert("Error al actualizar carnet: " + error.message);
+        return;
+      }
+
+      const item = listaActual.find(f => f.codigo_fotocheck === codigoFotocheckEdicion);
+      if (item) {
+        item.codigo_fotocheck = codigo;
+        item.nombre_completo = nombre;
+        item.dni = dni || '';
+      }
+    } else {
+      const { error } = await supabaseClient
+        .from(cfg.tabla)
+        .insert([{
+          codigo_fotocheck: codigo,
+          nombre_completo: nombre,
+          dni: dni || null
+        }]);
+
+      if (error) {
+        alert("Error al registrar carnet: " + error.message);
+        return;
+      }
+
+      listaActual.push({
+        codigo_fotocheck: codigo,
+        nombre_completo: nombre,
+        dni: dni || ''
+      });
+    }
+
+    fotochecksCache[moduloFotocheckActual] = ordenarFotochecks(listaActual);
+    cerrarModalFotocheck();
+    actualizarBadgeFotochecks();
+    filtrarTablaFotochecks(false);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Guardar';
+  }
+}
+
+async function eliminarFotocheck() {
+  if (!codigoFotocheckEdicion) return;
+  const cfg = FOTOCHECK_CONFIG[moduloFotocheckActual];
+  const listaActual = fotochecksCache[moduloFotocheckActual] || [];
+  const item = listaActual.find(f => f.codigo_fotocheck === codigoFotocheckEdicion);
+  const desc = item ? `${item.codigo_fotocheck} (${item.nombre_completo})` : codigoFotocheckEdicion;
+
+  if (!confirm(`¿Seguro que deseas eliminar el carnet ${desc} de ${cfg.titulo}?`)) {
+    return;
+  }
+
+  const { error } = await supabaseClient
+    .from(cfg.tabla)
+    .delete()
+    .eq('codigo_fotocheck', codigoFotocheckEdicion);
+
+  if (error) {
+    alert("Error al eliminar carnet: " + error.message);
+    return;
+  }
+
+  fotochecksCache[moduloFotocheckActual] = listaActual.filter(f => f.codigo_fotocheck !== codigoFotocheckEdicion);
+  cerrarModalFotocheck();
+  actualizarBadgeFotochecks();
+  filtrarTablaFotochecks(false);
+}
+
 
 
