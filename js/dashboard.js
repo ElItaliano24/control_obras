@@ -780,15 +780,24 @@ function actualizarBadgeResumenDirectorio() {
   badge.textContent = `${directorioDataCache.length} predios • ${totalResidentes} residentes`;
 }
 
+function normalizarTextoBusqueda(texto) {
+  return (texto || '')
+    .toString()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/N\u0303/g, '\u0000')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\u0000/g, 'Ñ')
+    .trim();
+}
+
 function filtrarTablaDirectorio(resetPage = false) {
   if (resetPage) paginaActualDirectorio = 1;
 
-  const q = (document.getElementById('inputBuscarDirectorio')?.value || '').trim().toUpperCase();
+  const q = normalizarTextoBusqueda(document.getElementById('inputBuscarDirectorio')?.value);
   const zonaFiltro = document.getElementById('selectFiltroZona')?.value || 'TODAS';
 
   directorioFiltrado = directorioDataCache.filter(casa => {
-    const cod = (casa.Codigo || '').toUpperCase();
-    const ubi = (casa.Ubicacion || '').toUpperCase();
     const zon = (casa.Zona || '').toUpperCase();
 
     if (zonaFiltro !== 'TODAS' && zon !== zonaFiltro) {
@@ -797,13 +806,16 @@ function filtrarTablaDirectorio(resetPage = false) {
 
     if (!q) return true;
 
-    const matchCasa = cod.includes(q) || ubi.includes(q) || zon.includes(q);
+    const matchCasa =
+      normalizarTextoBusqueda(casa.Codigo).includes(q) ||
+      normalizarTextoBusqueda(casa.Ubicacion).includes(q) ||
+      normalizarTextoBusqueda(zon).includes(q);
     if (matchCasa) return true;
 
     // Buscar también dentro de cualquier residente de esa casa (nombre o DNI)
     return (casa.residentes || []).some(r =>
-      (r.nombre_completo || '').toUpperCase().includes(q) ||
-      (r.dni || '').toUpperCase().includes(q)
+      normalizarTextoBusqueda(r.nombre_completo).includes(q) ||
+      normalizarTextoBusqueda(r.dni).includes(q)
     );
   });
 
@@ -1548,15 +1560,15 @@ function actualizarBadgeFotochecks() {
 
 function filtrarTablaFotochecks(resetPage = false) {
   if (resetPage) paginaActualFotochecks = 1;
-  const q = (document.getElementById('inputBuscarFotochecks')?.value || '').trim().toUpperCase();
+  const q = normalizarTextoBusqueda(document.getElementById('inputBuscarFotochecks')?.value);
   const lista = fotochecksCache[moduloFotocheckActual] || [];
 
   fotochecksFiltrados = !q
     ? lista
     : lista.filter(item =>
-        (item.codigo_fotocheck || '').toUpperCase().includes(q) ||
-        (item.nombre_completo || '').toUpperCase().includes(q) ||
-        (item.dni || '').toUpperCase().includes(q)
+        normalizarTextoBusqueda(item.codigo_fotocheck).includes(q) ||
+        normalizarTextoBusqueda(item.nombre_completo).includes(q) ||
+        normalizarTextoBusqueda(item.dni).includes(q)
       );
 
   renderizarTablaFotochecks();
