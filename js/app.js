@@ -53,26 +53,33 @@ function formatearFechaTexto(fechaString) {
   return fecha.toLocaleDateString('es-PE', opciones).replace(/-/g, ' ');
 }
 
-// Cambio de pestañas (Validar / En Obra)
+// Cambio de pestañas (Validar / En Condominio / Inquilinos)
 function switchTab(tab) {
   document.getElementById("tab-validar").classList.add("hidden");
   document.getElementById("tab-en-obra").classList.add("hidden");
+  const tabInq = document.getElementById("tab-inquilinos");
+  if (tabInq) tabInq.classList.add("hidden");
 
   const inactivoNavCls = "flex flex-col items-center justify-center gap-1 text-slate-800 font-extrabold text-xs transition-colors";
   const activoNavCls = "flex flex-col items-center justify-center gap-1 text-blue-700 font-black text-xs transition-colors";
 
+  const btnVal = document.getElementById("navBtnValidar");
+  const btnObra = document.getElementById("navBtnEnObra");
+  const btnInq = document.getElementById("navBtnInquilinos");
   const appHeader = document.getElementById("appHeader");
+
+  if (btnVal) btnVal.className = inactivoNavCls;
+  if (btnObra) btnObra.className = inactivoNavCls + " relative";
+  if (btnInq) btnInq.className = inactivoNavCls;
 
   if (tab === 'validar') {
     if (appHeader) appHeader.classList.remove("hidden");
     document.getElementById("tab-validar").classList.remove("hidden");
-    document.getElementById("navBtnValidar").className = activoNavCls;
-    document.getElementById("navBtnEnObra").className = inactivoNavCls + " relative";
+    if (btnVal) btnVal.className = activoNavCls;
   } else if (tab === 'en-obra') {
     if (appHeader) appHeader.classList.add("hidden");
     document.getElementById("tab-en-obra").classList.remove("hidden");
-    document.getElementById("navBtnValidar").className = inactivoNavCls;
-    document.getElementById("navBtnEnObra").className = activoNavCls + " relative";
+    if (btnObra) btnObra.className = activoNavCls + " relative";
 
     // Restablecer buscador de texto
     const searchInput = document.getElementById("searchEnObra");
@@ -82,6 +89,12 @@ function switchTab(tab) {
     setFiltroEnObra('TODOS');
 
     cargarTrabajadoresEnObra();
+  } else if (tab === 'inquilinos') {
+    if (appHeader) appHeader.classList.add("hidden");
+    if (tabInq) tabInq.classList.remove("hidden");
+    if (btnInq) btnInq.className = activoNavCls;
+
+    cargarInquilinosGarita(false);
   }
 }
 
@@ -1619,3 +1632,318 @@ document.addEventListener("DOMContentLoaded", () => {
   cargarTrabajadoresEnObra();
   cargarDirectorioPropietarios();
 });
+
+// =========================================================================
+// MÓDULO INQUILINOS EN GARITA (SOLO CONSULTA — VERANO 2027)
+// =========================================================================
+const TEMPORADA_INQ_GARITA = 'VERANO_2027';
+let inquilinosGaritaCache = [];
+let inquilinosGaritaMeta = null;
+let inquilinosGaritaCargado = false;
+let filtroInqGarita = 'TODOS';
+
+function normalizarTextoInqGarita(texto) {
+  return String(texto || '')
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/N\u0303/g, '\u0000')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\u0000/g, 'Ñ')
+    .trim();
+}
+
+function escHtmlGarita(valor) {
+  return String(valor ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function fechaHoyLimaGaritaISO() {
+  return new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Lima' });
+}
+
+function formatearFechaCortaGarita(iso) {
+  if (!iso) return '—';
+  const partes = String(iso).slice(0, 10).split('-');
+  if (partes.length !== 3) return iso;
+  return `${partes[2]}/${partes[1]}/${partes[0]}`;
+}
+
+function calcularEstadoInqGarita(rec, hoyISO) {
+  const exp = String(rec.expediente_aprobado || '').trim().toUpperCase();
+  const aut = String(rec.ingreso_autorizado || '').trim().toUpperCase();
+
+  if (aut.includes('CANCEL') || exp.includes('CANCEL')) {
+    return {
+      key: 'CANCELADO',
+      label: 'CANCELADO',
+      boxCls: 'bg-red-50 border-red-300',
+      badgeCls: 'bg-red-700 text-white'
+    };
+  }
+  if (aut !== 'OK') {
+    return {
+      key: 'NO_AUTORIZADO',
+      label: aut === 'NO' ? 'NO AUTORIZADO' : (aut || 'PENDIENTE'),
+      boxCls: 'bg-rose-50 border-rose-200',
+      badgeCls: 'bg-rose-600 text-white'
+    };
+  }
+
+  const ing = rec.ingreso_programado ? String(rec.ingreso_programado).slice(0, 10) : '';
+  const sal = rec.salida_programada ? String(rec.salida_programada).slice(0, 10) : '';
+
+  if (sal && sal < hoyISO) {
+    return {
+      key: 'VENCIDO',
+      label: 'VENCIDO',
+      boxCls: 'bg-slate-50 border-slate-200',
+      badgeCls: 'bg-slate-500 text-white'
+    };
+  }
+  if (ing && ing > hoyISO) {
+    return {
+      key: 'PROXIMO',
+      label: 'PRÓXIMO',
+      boxCls: 'bg-amber-50 border-amber-200',
+      badgeCls: 'bg-amber-500 text-white'
+    };
+  }
+  return {
+    key: 'AUTORIZADO_HOY',
+    label: 'AUTORIZADO',
+    boxCls: 'bg-emerald-50 border-emerald-300',
+    badgeCls: 'bg-emerald-600 text-white'
+  };
+}
+
+function actualizarMetaGaritaUI() {
+  const badge = document.getElementById('garitaInqMetaBadge');
+  if (!badge) return;
+  if (!inquilinosGaritaMeta) {
+    badge.textContent = 'Sin Excel cargado';
+    return;
+  }
+
+  const partes = [];
+  if (inquilinosGaritaMeta.fecha_excel) partes.push(inquilinosGaritaMeta.fecha_excel);
+  if (inquilinosGaritaMeta.hora_excel) partes.push(inquilinosGaritaMeta.hora_excel);
+  let txt = partes.length > 0 ? `Excel Lima: ${partes.join(' ')}` : 'Sin Excel cargado';
+
+  if (inquilinosGaritaMeta.ultima_fuente === 'WHATSAPP' && inquilinosGaritaMeta.updated_at) {
+    const dt = new Date(inquilinosGaritaMeta.updated_at);
+    const aj = dt.toLocaleString('es-PE', {
+      timeZone: 'America/Lima',
+      day: '2-digit',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true
+    });
+    txt += ` · Ajuste: ${aj}`;
+  }
+  badge.textContent = txt;
+}
+
+async function cargarInquilinosGarita(forzar = false) {
+  if (!supabaseClient) return;
+  const cont = document.getElementById('listaInquilinosGarita');
+
+  try {
+    // Chequeo ultra-ligero de versión (1 fila) para ahorrar egress
+    const { data: meta } = await supabaseClient
+      .from('inquilinos_meta')
+      .select('temporada, titulo, fecha_excel, hora_excel, ultima_fuente, updated_at')
+      .eq('temporada', TEMPORADA_INQ_GARITA)
+      .maybeSingle();
+
+    const cambioVersion = !inquilinosGaritaCargado
+      || !inquilinosGaritaMeta
+      || (meta && meta.updated_at !== inquilinosGaritaMeta.updated_at);
+
+    if (meta) inquilinosGaritaMeta = meta;
+    actualizarMetaGaritaUI();
+
+    if (!forzar && !cambioVersion) {
+      actualizarContadoresInqGarita();
+      filtrarInquilinosGarita();
+      return;
+    }
+
+    if (cont) {
+      cont.innerHTML = `<div class="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs font-bold text-slate-500">Cargando padrón actualizado...</div>`;
+    }
+
+    let acumulados = [];
+    let desde = 0;
+    const chunk = 1000;
+    while (true) {
+      const { data, error } = await supabaseClient
+        .from('inquilinos_temporada')
+        .select('id, numero_orden, codigo_casa, propietario_excel, nombre_completo, ingreso_programado, salida_programada, expediente_aprobado, ingreso_autorizado, observacion, es_nuevo, origen_ultimo_cambio')
+        .eq('temporada', TEMPORADA_INQ_GARITA)
+        .eq('activo', true)
+        .order('codigo_casa', { ascending: true })
+        .order('ingreso_programado', { ascending: true })
+        .range(desde, desde + chunk - 1);
+
+      if (error) {
+        if (cont) cont.innerHTML = `<div class="bg-rose-50 border border-rose-200 rounded-2xl p-5 text-center text-xs font-bold text-rose-700">Error cargando inquilinos: ${escHtmlGarita(error.message)}</div>`;
+        return;
+      }
+      if (!data || data.length === 0) break;
+      acumulados = acumulados.concat(data);
+      if (data.length < chunk) break;
+      desde += chunk;
+    }
+
+    inquilinosGaritaCache = acumulados;
+    inquilinosGaritaCargado = true;
+    actualizarContadoresInqGarita();
+    filtrarInquilinosGarita();
+  } catch (e) {
+    console.error('Error en cargarInquilinosGarita:', e);
+  }
+}
+
+function esAutorizadoIngresoHoy(rec, hoyISO) {
+  const est = calcularEstadoInqGarita(rec, hoyISO);
+  const ing = rec.ingreso_programado ? String(rec.ingreso_programado).slice(0, 10) : '';
+  return est.key === 'AUTORIZADO_HOY' && ing === hoyISO;
+}
+
+function actualizarContadoresInqGarita() {
+  const hoyISO = fechaHoyLimaGaritaISO();
+  let cTodos = 0, cAutHoy = 0;
+  inquilinosGaritaCache.forEach(r => {
+    cTodos++;
+    if (esAutorizadoIngresoHoy(r, hoyISO)) cAutHoy++;
+  });
+  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  setTxt('cntGarInqTodos', cTodos);
+  setTxt('cntGarInqAutHoy', cAutHoy);
+}
+
+function setFiltroInquilinosGarita(filtro) {
+  filtroInqGarita = filtro === 'AUTORIZADO_HOY' ? 'AUTORIZADO_HOY' : 'TODOS';
+  const estilos = {
+    TODOS: { act: 'bg-blue-600 text-white shadow font-black', inact: 'text-slate-900 font-extrabold' },
+    AUTORIZADO_HOY: { act: 'bg-emerald-600 text-white shadow font-black', inact: 'text-emerald-900 font-extrabold' }
+  };
+  const mapBtn = {
+    TODOS: 'pillGarInqTodos',
+    AUTORIZADO_HOY: 'pillGarInqAutHoy'
+  };
+  Object.entries(mapBtn).forEach(([k, id]) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    const st = estilos[k];
+    btn.className = `py-2 px-2 rounded-lg transition-all text-center ${k === filtroInqGarita ? st.act : st.inact}`;
+  });
+  filtrarInquilinosGarita();
+}
+
+function limpiarBuscadorInquilinosGarita() {
+  const input = document.getElementById('searchInquilinosGarita');
+  if (input) {
+    input.value = '';
+    input.focus();
+  }
+  filtrarInquilinosGarita();
+}
+
+function filtrarInquilinosGarita() {
+  const input = document.getElementById('searchInquilinosGarita');
+  const btnClear = document.getElementById('btnClearSearchInqGarita');
+  const raw = input ? input.value : '';
+  const q = normalizarTextoInqGarita(raw);
+  if (btnClear) btnClear.classList.toggle('hidden', q === '');
+
+  const hoyISO = fechaHoyLimaGaritaISO();
+  const filtrados = inquilinosGaritaCache.filter(rec => {
+    if (filtroInqGarita === 'AUTORIZADO_HOY' && !esAutorizadoIngresoHoy(rec, hoyISO)) return false;
+
+    if (!q) return true;
+    const propOficial = mapaTitularesPorCasa[(rec.codigo_casa || '').trim().toUpperCase()] || '';
+    return (
+      normalizarTextoInqGarita(rec.codigo_casa).includes(q) ||
+      normalizarTextoInqGarita(rec.nombre_completo).includes(q) ||
+      normalizarTextoInqGarita(propOficial).includes(q) ||
+      normalizarTextoInqGarita(rec.propietario_excel).includes(q) ||
+      normalizarTextoInqGarita(rec.numero_orden).includes(q) ||
+      normalizarTextoInqGarita(rec.observacion).includes(q)
+    );
+  });
+
+  renderInquilinosGarita(filtrados, q, hoyISO);
+}
+
+function renderInquilinosGarita(lista, q, hoyISO) {
+  const cont = document.getElementById('listaInquilinosGarita');
+  if (!cont) return;
+
+  if (lista.length === 0) {
+    const msg = q && filtroInqGarita !== 'TODOS'
+      ? `No se encontró "${escHtmlGarita(q)}" en este filtro.<br><button type="button" onclick="setFiltroInquilinosGarita('TODOS')" class="mt-2 inline-block bg-blue-600 text-white font-bold text-xs px-3 py-1.5 rounded-lg">Buscar en Todos</button>`
+      : 'No se encontraron inquilinos con ese criterio.';
+    cont.innerHTML = `<div class="bg-white border-2 border-slate-200 rounded-2xl p-6 text-center text-xs font-bold text-slate-500">${msg}</div>`;
+    return;
+  }
+
+  // Agrupar por codigo_casa para mostrar titular + todos sus inquilinos juntos
+  const gruposMap = new Map();
+  lista.forEach(rec => {
+    const cod = (rec.codigo_casa || '').trim().toUpperCase();
+    if (!gruposMap.has(cod)) {
+      const prop = mapaTitularesPorCasa[cod] || rec.propietario_excel || 'Sin propietario';
+      gruposMap.set(cod, { codigo: cod, propietario: prop, items: [] });
+    }
+    gruposMap.get(cod).items.push(rec);
+  });
+
+  const grupos = Array.from(gruposMap.values());
+
+  const html = grupos.map(g => {
+    const filasHtml = g.items.map(rec => {
+      const est = calcularEstadoInqGarita(rec, hoyISO);
+      const ingStr = formatearFechaCortaGarita(rec.ingreso_programado);
+      const salStr = formatearFechaCortaGarita(rec.salida_programada);
+      const obsHtml = rec.observacion
+        ? `<div class="mt-2 text-[11px] font-medium text-slate-700 bg-white/80 border border-slate-200 rounded-lg px-2.5 py-1">${escHtmlGarita(rec.observacion)}</div>`
+        : '';
+
+      return `
+        <div class="border ${est.boxCls} rounded-xl p-3">
+          <div class="flex items-start justify-between gap-2">
+            <div class="text-sm font-black text-slate-900 leading-tight min-w-0">${escHtmlGarita(rec.nombre_completo)}</div>
+            <span class="shrink-0 text-[10px] font-black uppercase px-2 py-1 rounded-lg ${est.badgeCls} leading-none">
+              ${escHtmlGarita(est.label)}
+            </span>
+          </div>
+          <div class="mt-2 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-slate-700">
+            <span><span class="font-bold text-slate-500">Ingreso:</span> <span class="font-extrabold text-slate-900">${ingStr}</span></span>
+            <span><span class="font-bold text-slate-500">Salida:</span> <span class="font-extrabold text-slate-900">${salStr}</span></span>
+          </div>
+          ${obsHtml}
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="bg-white border-2 border-slate-200 rounded-2xl p-3.5 shadow-sm space-y-2.5">
+        <div class="border-b border-slate-100 pb-2">
+          <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Propietario</span>
+          <span class="block text-sm font-black text-slate-950 leading-tight mt-0.5">${escHtmlGarita(g.propietario)}</span>
+        </div>
+        <div class="space-y-2">
+          ${filasHtml}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  cont.innerHTML = html;
+}

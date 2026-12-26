@@ -2116,14 +2116,50 @@ function actualizarContadoresInquilinos() {
   });
 }
 
+const ESTILOS_CHIPS_INQ = {
+  TODOS: {
+    activo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-blue-600 text-white border-blue-600 shadow-sm transition-all',
+    inactivo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-white text-blue-700 border-blue-200 hover:bg-blue-50 transition-all'
+  },
+  AUTORIZADO_HOY: {
+    activo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-emerald-600 text-white border-emerald-600 shadow-sm transition-all',
+    inactivo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50 transition-all'
+  },
+  PROXIMO: {
+    activo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-amber-500 text-white border-amber-500 shadow-sm transition-all',
+    inactivo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-white text-amber-700 border-amber-200 hover:bg-amber-50 transition-all'
+  },
+  NO_AUTORIZADO: {
+    activo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-rose-600 text-white border-rose-600 shadow-sm transition-all',
+    inactivo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-white text-rose-700 border-rose-200 hover:bg-rose-50 transition-all'
+  },
+  CANCELADO: {
+    activo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-red-700 text-white border-red-700 shadow-sm transition-all',
+    inactivo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-white text-red-800 border-red-200 hover:bg-red-50 transition-all'
+  },
+  VENCIDO: {
+    activo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-slate-600 text-white border-slate-600 shadow-sm transition-all',
+    inactivo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-white text-slate-600 border-slate-200 hover:bg-slate-100 transition-all'
+  },
+  CAMBIOS: {
+    activo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-indigo-600 text-white border-indigo-600 shadow-sm transition-all',
+    inactivo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50 transition-all'
+  },
+  INACTIVOS: {
+    activo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-slate-500 text-white border-slate-500 shadow-sm transition-all',
+    inactivo: 'inq-chip px-3 py-1.5 rounded-xl text-xs font-bold border bg-white text-slate-500 border-slate-200 hover:bg-slate-100 transition-all'
+  }
+};
+
 function seleccionarFiltroEstadoInquilinos(filtro) {
   filtroEstadoInquilinos = filtro || 'TODOS';
 
   document.querySelectorAll('.inq-chip').forEach(btn => {
-    const activo = btn.getAttribute('data-filtro') === filtroEstadoInquilinos;
-    btn.classList.toggle('ring-2', activo);
-    btn.classList.toggle('ring-blue-500/40', activo);
-    btn.classList.toggle('shadow-sm', activo);
+    const key = btn.getAttribute('data-filtro');
+    const st = ESTILOS_CHIPS_INQ[key];
+    if (st) {
+      btn.className = (key === filtroEstadoInquilinos) ? st.activo : st.inactivo;
+    }
   });
 
   filtrarTablaInquilinos(true);
@@ -2183,9 +2219,13 @@ function renderizarTablaInquilinos() {
 
   const total = inquilinosFiltrados.length;
   if (total === 0) {
-    const msg = inquilinosCache.length === 0
+    const qVal = (document.getElementById('inputBuscarInquilinos')?.value || '').trim();
+    let msg = inquilinosCache.length === 0
       ? 'Aún no hay registros cargados. Haz clic en "Importar Excel" para cargar el padrón.'
       : 'No se encontraron registros con ese filtro.';
+    if (inquilinosCache.length > 0 && qVal && filtroEstadoInquilinos !== 'TODOS') {
+      msg = `No se encontró "${escHtmlInq(qVal)}" en este filtro. <button onclick="seleccionarFiltroEstadoInquilinos('TODOS')" class="ml-1 text-blue-600 font-bold underline hover:text-blue-800">Buscar en Todos</button>`;
+    }
     tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-slate-400 font-medium">${msg}</td></tr>`;
     if (infoPag) infoPag.textContent = 'Mostrando 0 de 0';
     if (btnPrev) btnPrev.disabled = true;
