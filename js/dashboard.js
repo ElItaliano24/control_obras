@@ -651,19 +651,21 @@ function cambiarVistaDashboard(vista) {
   const vistaEst = document.getElementById('vistaEstadisticas');
   const vistaDir = document.getElementById('vistaDirectorio');
   const vistaFoto = document.getElementById('vistaFotochecks');
+  const vistaInq = document.getElementById('vistaInquilinos');
 
   const navBtns = {
     inicio: document.getElementById('navBtnInicio'),
     estadisticas: document.getElementById('navBtnEstadisticas'),
     directorio: document.getElementById('navBtnDirectorio'),
     celestes: document.getElementById('navBtnCelestes'),
-    verdes: document.getElementById('navBtnVerdes')
+    verdes: document.getElementById('navBtnVerdes'),
+    inquilinos: document.getElementById('navBtnInquilinos')
   };
 
   const claseActiva = "flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-extrabold transition-all bg-blue-600 text-white shadow-sm shadow-blue-600/20 w-full text-left whitespace-nowrap";
   const claseInactiva = "flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all text-slate-600 hover:bg-slate-100 hover:text-slate-900 w-full text-left whitespace-nowrap";
 
-  [vistaIni, vistaEst, vistaDir, vistaFoto].forEach(v => {
+  [vistaIni, vistaEst, vistaDir, vistaFoto, vistaInq].forEach(v => {
     if (v) v.classList.add('hidden');
   });
   Object.values(navBtns).forEach(btn => {
@@ -689,6 +691,10 @@ function cambiarVistaDashboard(vista) {
     if (vistaFoto) vistaFoto.classList.remove('hidden');
     if (navBtns[vista]) navBtns[vista].className = claseActiva;
     activarModuloFotochecks(vista);
+  } else if (vista === 'inquilinos') {
+    if (vistaInq) vistaInq.classList.remove('hidden');
+    if (navBtns.inquilinos) navBtns.inquilinos.className = claseActiva;
+    cargarDatosInquilinos(false);
   } else {
     // Lobby / Inicio (0 consultas)
     if (vistaIni) vistaIni.classList.remove('hidden');
@@ -1778,6 +1784,1254 @@ async function eliminarFotocheck() {
   cerrarModalFotocheck();
   actualizarBadgeFotochecks();
   filtrarTablaFotochecks(false);
+}
+
+// =========================================================================
+// MÓDULO 5: INQUILINOS E INVITADOS (VERANO 2027)
+// =========================================================================
+const TEMPORADA_INQUILINOS_ACTUAL = 'VERANO_2027';
+const ITEMS_POR_PAGINA_INQ = 50;
+
+let inquilinosCache = [];
+let inquilinosFiltrados = [];
+let inquilinosMeta = null;
+let inquilinosCargado = false;
+let filtroEstadoInquilinos = 'TODOS';
+let paginaActualInquilinos = 1;
+let idInquilinoEdicion = null;
+let pendingImportInquilinos = null; // { meta, nuevos, modificados, sinCambio, bajas, alertas }
+let mapaCasasDirectorioInq = {}; // { [CODIGO]: { codigo, propietario, ubicacion, zona } }
+
+function escHtmlInq(valor) {
+  return String(valor ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function obtenerFechaHoyLimaISO() {
+  // sv-SE devuelve YYYY-MM-DD en zona horaria America/Lima
+  return new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Lima' });
+}
+
+function formatISODateCorta(iso) {
+  if (!iso) return '—';
+  const partes = String(iso).slice(0, 10).split('-');
+  if (partes.length !== 3) return iso;
+  return `${partes[2]}/${partes[1]}/${partes[0]}`;
+}
+
+function normalizarCodigoCasaInq(codigo) {
+  return String(codigo || '').trim().toUpperCase().replace(/\s+/g, '');
+}
+
+function normalizarOrdenInq(orden) {
+  return String(orden || '').trim().toUpperCase().replace(/\s+/g, '');
+}
+
+function normalizarEstadoInq(valor) {
+  return String(valor || '').trim().toUpperCase().replace(/\s+/g, ' ');
+}
+
+function construirMapaCasasDirectorioInq() {
+  mapaCasasDirectorioInq = {};
+  (directorioDataCache || []).forEach(c => {
+    const cod = normalizarCodigoCasaInq(c.Codigo);
+    if (!cod) return;
+    const residentes = Array.isArray(c.residentes) ? c.residentes : [];
+    const titular = residentes.find(r => (r.parentesco || '').toUpperCase() === 'PROPIETARIO')
+      || residentes[0]
+      || null;
+    mapaCasasDirectorioInq[cod] = {
+      codigo: c.Codigo,
+      propietario: titular ? (titular.nombre_completo || '').trim() : '',
+      ubicacion: (c.Ubicacion || '').trim(),
+      zona: (c.Zona || '').trim()
+    };
+  });
+
+  const dl = document.getElementById('datalistCasasInq');
+  if (dl) {
+    dl.innerHTML = Object.values(mapaCasasDirectorioInq)
+      .sort((a, b) => a.codigo.localeCompare(b.codigo))
+      .map(c => `<option value="${escHtmlInq(c.codigo)}">${escHtmlInq(c.propietario || c.ubicacion || '')}</option>`)
+      .join('');
+  }
+}
+
+async function asegurarDirectorioParaInquilinos() {
+  if (!directorioCargado || !directorioDataCache || directorioDataCache.length === 0) {
+    const { data, error } = await supabaseClient
+      .from('directorio')
+      .select('Codigo, Ubicacion, Zona, residentes ( id, codigo_casa, nombre_completo, parentesco, dni, celular, activo )')
+      .order('Codigo', { ascending: true });
+
+    if (!error && data) {
+      directorioDataCache = data.map(c => ({
+        ...c,
+        residentes: Array.isArray(c.residentes) ? c.residentes : []
+      }));
+      directorioCargado = true;
+      poblarFiltroZonas();
+      actualizarBadgeResumenDirectorio();
+    }
+  }
+  construirMapaCasasDirectorioInq();
+}
+
+async function cargarDatosInquilinos(forzar = false) {
+  if (inquilinosCargado && !forzar) {
+    construirMapaCasasDirectorioInq();
+    actualizarBannerMetaInquilinos();
+    actualizarContadoresInquilinos();
+    filtrarTablaInquilinos(false);
+    return;
+  }
+
+  mostrarCargando(true);
+  const tbody = document.getElementById('tbodyInquilinos');
+  if (tbody) {
+    tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-slate-400 font-bold">Cargando padrón de inquilinos desde Supabase...</td></tr>`;
+  }
+
+  try {
+    await asegurarDirectorioParaInquilinos();
+
+    const [{ data: metaData, error: metaErr }, { data: rowsData, error: rowsErr }] = await Promise.all([
+      supabaseClient
+        .from('inquilinos_meta')
+        .select('*')
+        .eq('temporada', TEMPORADA_INQUILINOS_ACTUAL)
+        .maybeSingle(),
+      obtenerTodosInquilinosPaginados()
+    ]);
+
+    if (metaErr) {
+      console.error('Error cargando meta de inquilinos:', metaErr);
+    }
+    if (rowsErr) {
+      console.error('Error cargando inquilinos:', rowsErr);
+      if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-rose-500 font-bold">Error al cargar inquilinos: ${escHtmlInq(rowsErr.message)}</td></tr>`;
+      return;
+    }
+
+    inquilinosMeta = metaData || null;
+    inquilinosCache = rowsData || [];
+    inquilinosCargado = true;
+
+    actualizarBannerMetaInquilinos();
+    actualizarContadoresInquilinos();
+    filtrarTablaInquilinos(forzar);
+  } catch (err) {
+    console.error('Excepción cargando inquilinos:', err);
+  } finally {
+    mostrarCargando(false);
+  }
+}
+
+async function obtenerTodosInquilinosPaginados() {
+  let acumulados = [];
+  let desde = 0;
+  const chunk = 1000;
+
+  while (true) {
+    const { data, error } = await supabaseClient
+      .from('inquilinos_temporada')
+      .select('*')
+      .eq('temporada', TEMPORADA_INQUILINOS_ACTUAL)
+      .order('codigo_casa', { ascending: true })
+      .order('numero_orden', { ascending: true })
+      .range(desde, desde + chunk - 1);
+
+    if (error) return { data: null, error };
+    if (!data || data.length === 0) break;
+
+    acumulados = acumulados.concat(data);
+    if (data.length < chunk) break;
+    desde += chunk;
+  }
+
+  return { data: acumulados, error: null };
+}
+
+function actualizarBannerMetaInquilinos() {
+  const badge = document.getElementById('badgeMetaInquilinos');
+  const badgeTemp = document.getElementById('badgeTemporadaInquilinos');
+  if (badgeTemp && inquilinosMeta?.titulo) {
+    badgeTemp.textContent = inquilinosMeta.titulo;
+  }
+  if (!badge) return;
+
+  if (!inquilinosMeta || (!inquilinosMeta.fecha_excel && !inquilinosMeta.updated_at)) {
+    badge.textContent = 'Sin cargas aún';
+    return;
+  }
+
+  const partes = [];
+  if (inquilinosMeta.fecha_excel) {
+    partes.push(inquilinosMeta.fecha_excel);
+  }
+  if (inquilinosMeta.hora_excel) {
+    partes.push(inquilinosMeta.hora_excel);
+  }
+
+  let texto = partes.length > 0 ? `Excel Lima: ${partes.join(' ')}` : 'Sin Excel cargado';
+
+  if (inquilinosMeta.ultima_fuente === 'WHATSAPP' && inquilinosMeta.updated_at) {
+    const dt = new Date(inquilinosMeta.updated_at);
+    const ajusteStr = dt.toLocaleString('es-PE', {
+      timeZone: 'America/Lima',
+      day: '2-digit',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true
+    });
+    texto += ` · Ajuste: ${ajusteStr}`;
+  } else if (partes.length === 0 && inquilinosMeta.updated_at) {
+    const dt = new Date(inquilinosMeta.updated_at);
+    texto = `Actualizado: ${dt.toLocaleString('es-PE', { timeZone: 'America/Lima', day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })}`;
+  }
+
+  badge.textContent = texto;
+}
+
+function calcularEstadoInquilino(rec, hoyISO = obtenerFechaHoyLimaISO()) {
+  if (rec.activo === false) {
+    return {
+      key: 'INACTIVOS',
+      label: 'DE BAJA',
+      badgeCls: 'bg-slate-100 text-slate-600 border-slate-300',
+      dotCls: 'bg-slate-400',
+      sub: rec.cambio_reciente || 'Inactivo'
+    };
+  }
+
+  const exp = normalizarEstadoInq(rec.expediente_aprobado);
+  const aut = normalizarEstadoInq(rec.ingreso_autorizado);
+
+  if (aut.includes('CANCEL') || exp.includes('CANCEL')) {
+    return {
+      key: 'CANCELADO',
+      label: 'ALQUILER CANCELADO',
+      badgeCls: 'bg-red-100 text-red-900 border-red-300',
+      dotCls: 'bg-red-600',
+      sub: ''
+    };
+  }
+
+  if (aut !== 'OK') {
+    return {
+      key: 'NO_AUTORIZADO',
+      label: aut === 'NO' ? 'NO AUTORIZADO' : (aut || 'PENDIENTE'),
+      badgeCls: 'bg-rose-50 text-rose-700 border-rose-200',
+      dotCls: 'bg-rose-500',
+      sub: exp ? `Exp: ${exp}` : ''
+    };
+  }
+
+  // Ingreso autorizado === 'OK': evaluar fechas
+  const ing = rec.ingreso_programado ? String(rec.ingreso_programado).slice(0, 10) : '';
+  const sal = rec.salida_programada ? String(rec.salida_programada).slice(0, 10) : '';
+
+  if (sal && sal < hoyISO) {
+    return {
+      key: 'VENCIDO',
+      label: 'VENCIDO',
+      badgeCls: 'bg-slate-100 text-slate-600 border-slate-300',
+      dotCls: 'bg-slate-500',
+      sub: `Salió ${formatISODateCorta(sal)}`
+    };
+  }
+
+  if (ing && ing > hoyISO) {
+    return {
+      key: 'PROXIMO',
+      label: 'AÚN NO INICIA',
+      badgeCls: 'bg-amber-50 text-amber-800 border-amber-200',
+      dotCls: 'bg-amber-500',
+      sub: `Ingresa ${formatISODateCorta(ing)}`
+    };
+  }
+
+  return {
+    key: 'AUTORIZADO_HOY',
+    label: 'AUTORIZADO HOY',
+    badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    dotCls: 'bg-emerald-500',
+    sub: ''
+  };
+}
+
+function obtenerPropietarioMostrarInq(rec) {
+  const cod = normalizarCodigoCasaInq(rec.codigo_casa);
+  const dirInfo = mapaCasasDirectorioInq[cod];
+  if (dirInfo && dirInfo.propietario) {
+    return { nombre: dirInfo.propietario, fuente: 'DIRECTORIO', ubicacion: dirInfo.ubicacion, zona: dirInfo.zona };
+  }
+  return { nombre: rec.propietario_excel || 'Sin propietario', fuente: 'EXCEL', ubicacion: dirInfo?.ubicacion || '', zona: dirInfo?.zona || '' };
+}
+
+function actualizarContadoresInquilinos() {
+  const hoyISO = obtenerFechaHoyLimaISO();
+  const cnt = {
+    TODOS: 0,
+    AUTORIZADO_HOY: 0,
+    PROXIMO: 0,
+    NO_AUTORIZADO: 0,
+    CANCELADO: 0,
+    VENCIDO: 0,
+    CAMBIOS: 0,
+    INACTIVOS: 0
+  };
+
+  inquilinosCache.forEach(rec => {
+    if (rec.activo === false) {
+      cnt.INACTIVOS++;
+      return;
+    }
+    cnt.TODOS++;
+    const est = calcularEstadoInquilino(rec, hoyISO);
+    if (cnt[est.key] !== undefined) cnt[est.key]++;
+    if (rec.es_nuevo || rec.cambio_reciente || rec.origen_ultimo_cambio === 'WHATSAPP') {
+      cnt.CAMBIOS++;
+    }
+  });
+
+  const mapIds = {
+    cntInqTodos: cnt.TODOS,
+    cntInqAutHoy: cnt.AUTORIZADO_HOY,
+    cntInqProximo: cnt.PROXIMO,
+    cntInqNoAut: cnt.NO_AUTORIZADO,
+    cntInqCancelado: cnt.CANCELADO,
+    cntInqVencido: cnt.VENCIDO,
+    cntInqCambios: cnt.CAMBIOS,
+    cntInqInactivos: cnt.INACTIVOS
+  };
+  Object.entries(mapIds).forEach(([id, val]) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  });
+}
+
+function seleccionarFiltroEstadoInquilinos(filtro) {
+  filtroEstadoInquilinos = filtro || 'TODOS';
+
+  document.querySelectorAll('.inq-chip').forEach(btn => {
+    const activo = btn.getAttribute('data-filtro') === filtroEstadoInquilinos;
+    btn.classList.toggle('ring-2', activo);
+    btn.classList.toggle('ring-blue-500/40', activo);
+    btn.classList.toggle('shadow-sm', activo);
+  });
+
+  filtrarTablaInquilinos(true);
+}
+
+function filtrarTablaInquilinos(resetPage = false) {
+  if (resetPage) paginaActualInquilinos = 1;
+  const q = normalizarTextoBusqueda(document.getElementById('inputBuscarInquilinos')?.value);
+  const hoyISO = obtenerFechaHoyLimaISO();
+
+  inquilinosFiltrados = inquilinosCache.filter(rec => {
+    const est = calcularEstadoInquilino(rec, hoyISO);
+
+    if (filtroEstadoInquilinos === 'INACTIVOS') {
+      if (rec.activo !== false) return false;
+    } else if (filtroEstadoInquilinos === 'CAMBIOS') {
+      if (rec.activo === false) return false;
+      if (!rec.es_nuevo && !rec.cambio_reciente && rec.origen_ultimo_cambio !== 'WHATSAPP') return false;
+    } else if (filtroEstadoInquilinos === 'TODOS') {
+      if (rec.activo === false) return false;
+    } else {
+      if (rec.activo === false) return false;
+      if (est.key !== filtroEstadoInquilinos) return false;
+    }
+
+    if (!q) return true;
+
+    const propInfo = obtenerPropietarioMostrarInq(rec);
+    return (
+      normalizarTextoBusqueda(rec.numero_orden).includes(q) ||
+      normalizarTextoBusqueda(rec.codigo_casa).includes(q) ||
+      normalizarTextoBusqueda(rec.nombre_completo).includes(q) ||
+      normalizarTextoBusqueda(propInfo.nombre).includes(q) ||
+      normalizarTextoBusqueda(rec.propietario_excel).includes(q) ||
+      normalizarTextoBusqueda(rec.observacion).includes(q)
+    );
+  });
+
+  renderizarTablaInquilinos();
+}
+
+function cambiarPaginaInquilinos(delta) {
+  const totalPaginas = Math.max(1, Math.ceil(inquilinosFiltrados.length / ITEMS_POR_PAGINA_INQ));
+  const nueva = paginaActualInquilinos + delta;
+  if (nueva >= 1 && nueva <= totalPaginas) {
+    paginaActualInquilinos = nueva;
+    renderizarTablaInquilinos();
+  }
+}
+
+function renderizarTablaInquilinos() {
+  const tbody = document.getElementById('tbodyInquilinos');
+  const infoPag = document.getElementById('infoPaginacionInquilinos');
+  const btnPrev = document.getElementById('btnPrevInq');
+  const btnNext = document.getElementById('btnNextInq');
+  if (!tbody) return;
+
+  const total = inquilinosFiltrados.length;
+  if (total === 0) {
+    const msg = inquilinosCache.length === 0
+      ? 'Aún no hay registros cargados. Haz clic en "Importar Excel" para cargar el padrón.'
+      : 'No se encontraron registros con ese filtro.';
+    tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-slate-400 font-medium">${msg}</td></tr>`;
+    if (infoPag) infoPag.textContent = 'Mostrando 0 de 0';
+    if (btnPrev) btnPrev.disabled = true;
+    if (btnNext) btnNext.disabled = true;
+    return;
+  }
+
+  const totalPaginas = Math.max(1, Math.ceil(total / ITEMS_POR_PAGINA_INQ));
+  if (paginaActualInquilinos > totalPaginas) paginaActualInquilinos = totalPaginas;
+
+  const inicio = (paginaActualInquilinos - 1) * ITEMS_POR_PAGINA_INQ;
+  const fin = Math.min(inicio + ITEMS_POR_PAGINA_INQ, total);
+  const items = inquilinosFiltrados.slice(inicio, fin);
+  const hoyISO = obtenerFechaHoyLimaISO();
+
+  if (infoPag) infoPag.textContent = `Mostrando ${inicio + 1}–${fin} de ${total} registros`;
+  if (btnPrev) btnPrev.disabled = (paginaActualInquilinos <= 1);
+  if (btnNext) btnNext.disabled = (paginaActualInquilinos >= totalPaginas);
+
+  tbody.innerHTML = items.map(rec => {
+    const est = calcularEstadoInquilino(rec, hoyISO);
+    const prop = obtenerPropietarioMostrarInq(rec);
+    const tagFuenteProp = prop.fuente === 'EXCEL'
+      ? `<span class="text-[9px] font-bold px-1 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 ml-1" title="No encontrado en residentes">Excel</span>`
+      : '';
+
+    const tagsCambio = [];
+    if (rec.es_nuevo) {
+      tagsCambio.push(`<span class="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-lime-100 text-lime-800 border border-lime-300">NUEVO</span>`);
+    }
+    if (rec.origen_ultimo_cambio === 'WHATSAPP') {
+      tagsCambio.push(`<span class="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300">WHATSAPP</span>`);
+    }
+    if (rec.cambio_reciente) {
+      tagsCambio.push(`<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">${escHtmlInq(rec.cambio_reciente)}</span>`);
+    }
+
+    const obsHtml = rec.observacion
+      ? `<div class="text-[11px] text-slate-500 mt-0.5 italic">${escHtmlInq(rec.observacion)}</div>`
+      : '';
+
+    return `
+      <tr class="hover:bg-blue-50/30 transition-colors ${rec.activo === false ? 'opacity-65' : ''}">
+        <td class="py-3 px-4 align-top font-bold text-slate-500 whitespace-nowrap">
+          ${escHtmlInq(rec.numero_orden)}
+        </td>
+        <td class="py-3 px-4 align-top">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="inline-block font-extrabold text-[11px] px-2 py-0.5 rounded-md border bg-blue-50 text-blue-700 border-blue-200/80">${escHtmlInq(rec.codigo_casa)}</span>
+            ${prop.zona ? `<span class="text-[10px] font-semibold text-slate-400">${escHtmlInq(prop.zona)}</span>` : ''}
+          </div>
+          <div class="text-[11px] font-semibold text-slate-700 mt-1 leading-tight" title="${escHtmlInq(prop.ubicacion)}">
+            ${escHtmlInq(prop.nombre)}${tagFuenteProp}
+          </div>
+        </td>
+        <td class="py-3 px-4 align-top">
+          <div class="font-bold text-slate-900 leading-tight">${escHtmlInq(rec.nombre_completo)}</div>
+          ${tagsCambio.length ? `<div class="flex flex-wrap gap-1 mt-1">${tagsCambio.join('')}</div>` : ''}
+          ${obsHtml}
+        </td>
+        <td class="py-3 px-4 align-top text-[11px] font-semibold text-slate-600 whitespace-nowrap">
+          <div><span class="text-slate-400 font-medium">In:</span> ${formatISODateCorta(rec.ingreso_programado)}</div>
+          <div><span class="text-slate-400 font-medium">Out:</span> ${formatISODateCorta(rec.salida_programada)}</div>
+        </td>
+        <td class="py-3 px-4 align-top">
+          <span class="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase px-2 py-1 rounded-lg border ${est.badgeCls}">
+            <span class="w-1.5 h-1.5 rounded-full ${est.dotCls}"></span>
+            ${escHtmlInq(est.label)}
+          </span>
+          ${est.sub ? `<div class="text-[10px] font-semibold text-slate-500 mt-1">${escHtmlInq(est.sub)}</div>` : ''}
+        </td>
+        <td class="py-3 px-4 align-top text-right">
+          <button onclick="abrirModalInquilino(${rec.id})"
+            class="text-blue-600 hover:text-blue-800 hover:bg-blue-50 font-bold text-xs px-2.5 py-1 rounded-lg transition-all">
+            Editar
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+// =========================================================================
+// IMPORTADOR DE EXCEL (.XLSX) CON VISTA PREVIA DE DIFERENCIAS
+// =========================================================================
+function convertirCeldaFechaExcelAISO(cell) {
+  if (!cell) return null;
+  const v = cell.v;
+  if (v === null || v === undefined || v === '') return null;
+
+  // Número serial de Excel (sin desfase de zona horaria)
+  if (typeof v === 'number' && v > 20000 && v < 80000) {
+    const parsed = XLSX.SSF.parse_date_code(v);
+    if (parsed && parsed.y && parsed.m && parsed.d) {
+      return `${String(parsed.y).padStart(4, '0')}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`;
+    }
+  }
+
+  // Objeto Date
+  if (v instanceof Date && !isNaN(v.getTime())) {
+    const y = v.getUTCFullYear();
+    const m = v.getUTCMonth() + 1;
+    const d = v.getUTCDate();
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+
+  // Texto (DD/MM/YYYY, D/M/YYYY o YYYY-MM-DD)
+  const str = String(cell.w || v).trim();
+  let m = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+  if (m) {
+    let anio = m[3];
+    if (anio.length === 2) anio = '20' + anio;
+    return `${anio}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  }
+  m = str.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (m) {
+    return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  }
+  return null;
+}
+
+function convertirCeldaHoraExcelATexto(cell) {
+  if (!cell) return '';
+  if (cell.w) return String(cell.w).trim();
+  const v = cell.v;
+  if (typeof v === 'number' && v >= 0 && v < 2) {
+    const totalMin = Math.round((v % 1) * 24 * 60);
+    let h = Math.floor(totalMin / 60);
+    const min = totalMin % 60;
+    const ampm = h >= 12 ? 'p. m.' : 'a. m.';
+    h = h % 12;
+    if (h === 0) h = 12;
+    return `${h}:${String(min).padStart(2, '0')} ${ampm}`;
+  }
+  return String(v || '').trim();
+}
+
+function propietarioPareceDiferenteInq(excelProp, dirProp) {
+  if (!excelProp || !dirProp) return false;
+  const stopwords = new Set(['DE', 'DEL', 'LA', 'LAS', 'LOS', 'Y', 'E', 'VDA', 'VDA.', 'VIUDA', 'MC', 'MC.', 'SR', 'SRA']);
+  const tokens = (s) => normalizarTextoBusqueda(s)
+    .replace(/[^A-ZÑ0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(w => w.length >= 2 && !stopwords.has(w));
+
+  const t1 = tokens(excelProp);
+  const t2 = new Set(tokens(dirProp));
+  if (t1.length === 0 || t2.size === 0) return false;
+  const comunes = t1.filter(w => t2.has(w)).length;
+  return comunes === 0;
+}
+
+async function procesarArchivoExcelInquilinos(event) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+
+  if (typeof XLSX === 'undefined') {
+    alert('La librería Excel (SheetJS) no está cargada. Recarga la página e intenta nuevamente.');
+    event.target.value = '';
+    return;
+  }
+
+  mostrarCargando(true);
+  try {
+    await asegurarDirectorioParaInquilinos();
+    if (!inquilinosCargado) {
+      await cargarDatosInquilinos(true);
+    }
+
+    const buffer = await file.arrayBuffer();
+    const wb = XLSX.read(buffer, { type: 'array', cellDates: false });
+    const sheetName = wb.SheetNames[0];
+    const ws = wb.Sheets[sheetName];
+    if (!ws || !ws['!ref']) {
+      alert('El archivo Excel no contiene datos.');
+      return;
+    }
+
+    const range = XLSX.utils.decode_range(ws['!ref']);
+    const getCell = (r0, colLetter) => ws[`${colLetter}${r0 + 1}`] || null;
+    const getText = (r0, colLetter) => {
+      const c = getCell(r0, colLetter);
+      if (!c) return '';
+      return String(c.w !== undefined && typeof c.v === 'number' && !Number.isInteger(c.v) ? c.w : (c.v ?? '')).trim();
+    };
+
+    // Extraer fecha/hora de actualización (K2 y K3)
+    const fechaExcel = (ws['K2']?.w || ws['K2']?.v || '').toString().trim();
+    const horaExcel = convertirCeldaHoraExcelATexto(ws['K3']);
+
+    // Detectar fila de encabezados (escanea filas 1–12 buscando CONDO + nombre/orden)
+    let headerRowIdx = 4; // fila 5 por defecto (base 0)
+    let cols = {
+      orden: 'A',
+      propietario: 'B',
+      condo: 'D',
+      nombre: 'E',
+      ingreso: 'F',
+      salida: 'G',
+      expediente: 'J',
+      autorizado: 'K',
+      observacion: 'L'
+    };
+
+    for (let r = 0; r <= Math.min(12, range.e.r); r++) {
+      const rowTexts = {};
+      for (let c = 0; c <= Math.min(20, range.e.c); c++) {
+        const letter = XLSX.utils.encode_col(c);
+        const txt = normalizarTextoBusqueda(getText(r, letter));
+        if (txt) rowTexts[letter] = txt;
+      }
+      const condoCol = Object.keys(rowTexts).find(l => rowTexts[l].includes('CONDO'));
+      const ordenCol = Object.keys(rowTexts).find(l => rowTexts[l].includes('ORDEN'));
+      const nombreCol = Object.keys(rowTexts).find(l => rowTexts[l].includes('APELLIDO') || rowTexts[l].includes('INQUILINO'));
+      if (condoCol && (ordenCol || nombreCol)) {
+        headerRowIdx = r;
+        cols = {
+          orden: ordenCol || 'A',
+          propietario: Object.keys(rowTexts).find(l => rowTexts[l].includes('PROPIETARIO') || rowTexts[l].includes('SOCIO')) || 'B',
+          condo: condoCol,
+          nombre: nombreCol || 'E',
+          ingreso: Object.keys(rowTexts).find(l => rowTexts[l].includes('INGRESO') && !rowTexts[l].includes('AUTORIZ')) || 'F',
+          salida: Object.keys(rowTexts).find(l => rowTexts[l].includes('SALIDA')) || 'G',
+          expediente: Object.keys(rowTexts).find(l => rowTexts[l].includes('EXPEDIENTE')) || 'J',
+          autorizado: Object.keys(rowTexts).find(l => rowTexts[l].includes('AUTORIZ')) || 'K',
+          observacion: Object.keys(rowTexts).find(l => rowTexts[l].includes('OBSERV')) || 'L'
+        };
+        break;
+      }
+    }
+
+    // Leer filas de datos agrupadas por N° Orden (permite múltiples períodos con el mismo N° Orden, ej. 068A)
+    const gruposPorOrden = new Map();
+    const alertas = [];
+    let filasLeidas = 0;
+
+    for (let r = headerRowIdx + 1; r <= range.e.r; r++) {
+      const ordenRaw = ws[`${cols.orden}${r + 1}`];
+      const orden = normalizarOrdenInq(ordenRaw?.w || ordenRaw?.v || '');
+      const codigoCasa = normalizarCodigoCasaInq(getText(r, cols.condo));
+      const nombre = getText(r, cols.nombre).replace(/\s+/g, ' ').trim();
+
+      // Saltar filas completamente vacías o separadores
+      if (!orden && !codigoCasa && !nombre) continue;
+      filasLeidas++;
+
+      const filaNum = r + 1;
+      if (!orden || !codigoCasa || !nombre) {
+        alertas.push({
+          tipo: 'error',
+          texto: `Fila ${filaNum}: incompleta (Orden="${orden}", Condo="${codigoCasa}", Nombre="${nombre}"). Se omitirá.`
+        });
+        continue;
+      }
+
+      if (!mapaCasasDirectorioInq[codigoCasa]) {
+        alertas.push({
+          tipo: 'error',
+          texto: `Fila ${filaNum} (Orden ${orden}): el código CONDO "${codigoCasa}" NO existe en Directorio. Se omitirá para evitar error.`
+        });
+        continue;
+      }
+
+      const propExcel = getText(r, cols.propietario).replace(/\s+/g, ' ').trim();
+      const propDir = mapaCasasDirectorioInq[codigoCasa].propietario;
+      if (propExcel && propDir && propietarioPareceDiferenteInq(propExcel, propDir)) {
+        alertas.push({
+          tipo: 'warn',
+          texto: `Fila ${filaNum} (${codigoCasa}): Excel dice "${propExcel}" pero Directorio tiene "${propDir}".`
+        });
+      }
+
+      const item = {
+        temporada: TEMPORADA_INQUILINOS_ACTUAL,
+        numero_orden: orden,
+        codigo_casa: codigoCasa,
+        propietario_excel: propExcel || null,
+        nombre_completo: nombre,
+        ingreso_programado: convertirCeldaFechaExcelAISO(getCell(r, cols.ingreso)),
+        salida_programada: convertirCeldaFechaExcelAISO(getCell(r, cols.salida)),
+        expediente_aprobado: normalizarEstadoInq(getText(r, cols.expediente)) || null,
+        ingreso_autorizado: normalizarEstadoInq(getText(r, cols.autorizado)) || null,
+        observacion: getText(r, cols.observacion) || null,
+        _filaNum: filaNum
+      };
+
+      if (!gruposPorOrden.has(orden)) gruposPorOrden.set(orden, []);
+      gruposPorOrden.get(orden).push(item);
+    }
+
+    // Asignar clave_unica determinística por orden + período (ordenado por fecha de ingreso)
+    const parsedMap = new Map();
+    for (const [orden, listaOrden] of gruposPorOrden.entries()) {
+      listaOrden.sort((a, b) => {
+        const ia = a.ingreso_programado || '9999-99-99';
+        const ib = b.ingreso_programado || '9999-99-99';
+        if (ia !== ib) return ia.localeCompare(ib);
+        const sa = a.salida_programada || '9999-99-99';
+        const sb = b.salida_programada || '9999-99-99';
+        if (sa !== sb) return sa.localeCompare(sb);
+        if (a.codigo_casa !== b.codigo_casa) return a.codigo_casa.localeCompare(b.codigo_casa);
+        return normalizarTextoBusqueda(a.nombre_completo).localeCompare(normalizarTextoBusqueda(b.nombre_completo));
+      });
+
+      const firmasVistas = new Set();
+      const unicos = [];
+      listaOrden.forEach(item => {
+        const firma = [
+          item.codigo_casa,
+          normalizarTextoBusqueda(item.nombre_completo),
+          item.ingreso_programado || '',
+          item.salida_programada || '',
+          item.expediente_aprobado || '',
+          item.ingreso_autorizado || '',
+          (item.observacion || '').trim()
+        ].join('|');
+        if (firmasVistas.has(firma)) {
+          alertas.push({
+            tipo: 'warn',
+            texto: `Fila ${item._filaNum} (Orden ${orden}): exactamente idéntica a otra fila del Excel. Se omitirá el duplicado.`
+          });
+          return;
+        }
+        firmasVistas.add(firma);
+        unicos.push(item);
+      });
+
+      if (unicos.length > 1) {
+        const resumenCasas = Array.from(new Set(unicos.map(u => u.codigo_casa))).join(', ');
+        alertas.push({
+          tipo: 'info',
+          texto: `N° Orden "${orden}" tiene ${unicos.length} períodos distintos (${resumenCasas}). Se conservarán todos.`
+        });
+      }
+
+      unicos.forEach((item, idx) => {
+        const { _filaNum, ...limpio } = item;
+        const claveUnica = `${TEMPORADA_INQUILINOS_ACTUAL}|${orden}|${idx + 1}`;
+        parsedMap.set(claveUnica, { ...limpio, clave_unica: claveUnica });
+      });
+    }
+
+    // Comparar contra cache actual usando clave_unica
+    const actualPorClave = new Map();
+    inquilinosCache.forEach(rec => {
+      const clave = rec.clave_unica || `${TEMPORADA_INQUILINOS_ACTUAL}|${normalizarOrdenInq(rec.numero_orden)}|1`;
+      actualPorClave.set(clave, rec);
+    });
+
+    const nuevos = [];
+    const modificados = [];
+    const sinCambio = [];
+
+    for (const [claveUnica, row] of parsedMap.entries()) {
+      const prev = actualPorClave.get(claveUnica);
+      if (!prev) {
+        nuevos.push({ ...row, es_nuevo: true, cambio_reciente: null, origen_ultimo_cambio: 'EXCEL', activo: true });
+        continue;
+      }
+
+      const diffs = [];
+      if (normalizarCodigoCasaInq(prev.codigo_casa) !== row.codigo_casa) {
+        diffs.push(`Casa: ${prev.codigo_casa} → ${row.codigo_casa}`);
+      }
+      if (normalizarTextoBusqueda(prev.nombre_completo) !== normalizarTextoBusqueda(row.nombre_completo)) {
+        diffs.push('Nombre actualizado');
+      }
+      const pIng = prev.ingreso_programado ? String(prev.ingreso_programado).slice(0, 10) : null;
+      const pSal = prev.salida_programada ? String(prev.salida_programada).slice(0, 10) : null;
+      if (pIng !== row.ingreso_programado) {
+        diffs.push(`Ingreso: ${formatISODateCorta(pIng)} → ${formatISODateCorta(row.ingreso_programado)}`);
+      }
+      if (pSal !== row.salida_programada) {
+        diffs.push(`Salida: ${formatISODateCorta(pSal)} → ${formatISODateCorta(row.salida_programado)}`);
+      }
+      if (normalizarEstadoInq(prev.expediente_aprobado) !== (row.expediente_aprobado || '')) {
+        diffs.push(`Exp: ${prev.expediente_aprobado || '—'} → ${row.expediente_aprobado || '—'}`);
+      }
+      if (normalizarEstadoInq(prev.ingreso_autorizado) !== (row.ingreso_autorizado || '')) {
+        diffs.push(`Aut: ${prev.ingreso_autorizado || '—'} → ${row.ingreso_autorizado || '—'}`);
+      }
+      if ((prev.observacion || '').trim() !== (row.observacion || '').trim()) {
+        diffs.push('Observación');
+      }
+      if (prev.activo === false) {
+        diffs.push('Reactivado');
+      }
+
+      if (diffs.length > 0) {
+        modificados.push({
+          ...row,
+          es_nuevo: false,
+          cambio_reciente: diffs.slice(0, 2).join(' | '),
+          origen_ultimo_cambio: 'EXCEL',
+          activo: true
+        });
+      } else {
+        // Limpiar flags de cambios previos solo si antes estaban marcados
+        sinCambio.push({
+          row,
+          prev,
+          necesitaLimpiarFlag: !!(prev.es_nuevo || prev.cambio_reciente)
+        });
+      }
+    }
+
+    const bajas = inquilinosCache.filter(rec => {
+      const clave = rec.clave_unica || `${TEMPORADA_INQUILINOS_ACTUAL}|${normalizarOrdenInq(rec.numero_orden)}|1`;
+      return rec.activo !== false && !parsedMap.has(clave);
+    });
+
+    pendingImportInquilinos = {
+      meta: {
+        fileName: file.name,
+        fechaExcel: fechaExcel || null,
+        horaExcel: horaExcel || null,
+        headerRow: headerRowIdx + 1,
+        filasLeidas,
+        totalValidos: parsedMap.size
+      },
+      nuevos,
+      modificados,
+      sinCambio,
+      bajas,
+      alertas
+    };
+
+    renderizarModalPreviewExcel();
+  } catch (err) {
+    console.error('Error leyendo Excel de inquilinos:', err);
+    alert('No se pudo leer el Excel: ' + err.message);
+  } finally {
+    event.target.value = '';
+    mostrarCargando(false);
+  }
+}
+
+function renderizarModalPreviewExcel() {
+  const p = pendingImportInquilinos;
+  if (!p) return;
+
+  document.getElementById('previewExcelSubtitulo').textContent = `Archivo: ${p.meta.fileName}`;
+  document.getElementById('prevMetaFecha').textContent = p.meta.fechaExcel || 'No detectada';
+  document.getElementById('prevMetaHora').textContent = p.meta.horaExcel || 'No detectada';
+  document.getElementById('prevMetaTotal').textContent = `${p.meta.totalValidos} válidos / ${p.meta.filasLeidas} filas`;
+  document.getElementById('prevMetaHeaderRow').textContent = `Fila ${p.meta.headerRow}`;
+
+  document.getElementById('prevCntNuevos').textContent = p.nuevos.length;
+  document.getElementById('prevCntModificados').textContent = p.modificados.length;
+  document.getElementById('prevCntSinCambio').textContent = p.sinCambio.length;
+  document.getElementById('prevCntBajas').textContent = p.bajas.length;
+  document.getElementById('prevCntAlertas').textContent = p.alertas.length;
+
+  // Mostrar opción de baja solo cuando realmente hay registros ausentes
+  const wrapBajas = document.getElementById('wrapperDesactivarAusentes');
+  const txtBajas = document.getElementById('txtDesactivarAusentes');
+  if (wrapBajas) {
+    if (p.bajas.length > 0) {
+      wrapBajas.classList.remove('hidden');
+      if (txtBajas) {
+        txtBajas.textContent = p.bajas.length === 1
+          ? 'Ocultar 1 registro que ya no viene en este Excel'
+          : `Ocultar ${p.bajas.length} registros que ya no vienen en este Excel`;
+      }
+    } else {
+      wrapBajas.classList.add('hidden');
+    }
+  }
+
+  const alertasBox = document.getElementById('prevAlertasBox');
+  const alertasLista = document.getElementById('prevAlertasLista');
+  if (p.alertas.length > 0) {
+    alertasBox.classList.remove('hidden');
+    alertasLista.innerHTML = p.alertas.map(a => {
+      const icon = a.tipo === 'error' ? '⛔' : (a.tipo === 'info' ? 'ℹ️' : '⚠️');
+      return `<div class="flex items-start gap-1.5"><span>${icon}</span><span>${escHtmlInq(a.texto)}</span></div>`;
+    }).join('');
+  } else {
+    alertasBox.classList.add('hidden');
+    alertasLista.innerHTML = '';
+  }
+
+  const detLista = document.getElementById('prevDetallesLista');
+  const bloques = [];
+  p.nuevos.slice(0, 60).forEach(r => {
+    bloques.push(`
+      <div class="px-3 py-2 flex items-center justify-between gap-2 bg-emerald-50/40">
+        <div class="min-w-0">
+          <span class="text-[10px] font-black text-emerald-700 mr-1.5">NUEVO</span>
+          <span class="font-bold text-slate-800">${escHtmlInq(r.numero_orden)} · ${escHtmlInq(r.codigo_casa)}</span>
+          <span class="text-slate-600 ml-1">${escHtmlInq(r.nombre_completo)}</span>
+        </div>
+        <span class="text-[10px] font-bold text-slate-500 shrink-0">${escHtmlInq(r.ingreso_autorizado || '—')}</span>
+      </div>
+    `);
+  });
+  p.modificados.slice(0, 60).forEach(r => {
+    bloques.push(`
+      <div class="px-3 py-2 flex items-center justify-between gap-2 bg-blue-50/40">
+        <div class="min-w-0">
+          <span class="text-[10px] font-black text-blue-700 mr-1.5">CAMBIO</span>
+          <span class="font-bold text-slate-800">${escHtmlInq(r.numero_orden)} · ${escHtmlInq(r.codigo_casa)}</span>
+          <span class="text-slate-600 ml-1">${escHtmlInq(r.nombre_completo)}</span>
+          <div class="text-[10px] font-bold text-indigo-700 mt-0.5">${escHtmlInq(r.cambio_reciente)}</div>
+        </div>
+      </div>
+    `);
+  });
+  p.bajas.slice(0, 40).forEach(r => {
+    bloques.push(`
+      <div class="px-3 py-2 flex items-center justify-between gap-2 bg-amber-50/40">
+        <div class="min-w-0">
+          <span class="text-[10px] font-black text-amber-700 mr-1.5">BAJA</span>
+          <span class="font-bold text-slate-800">${escHtmlInq(r.numero_orden)} · ${escHtmlInq(r.codigo_casa)}</span>
+          <span class="text-slate-600 ml-1">${escHtmlInq(r.nombre_completo)}</span>
+        </div>
+      </div>
+    `);
+  });
+
+  if (bloques.length === 0) {
+    detLista.innerHTML = `<div class="px-3 py-5 text-center text-slate-400 font-medium">No hay cambios respecto al padrón actual. Solo se actualizará la fecha/hora del Excel.</div>`;
+  } else {
+    detLista.innerHTML = bloques.join('');
+  }
+
+  document.getElementById('btnConfirmarImportInquilinos').disabled = (p.meta.totalValidos === 0);
+  document.getElementById('modalPreviewExcelInquilinos').classList.remove('hidden');
+}
+
+function cerrarModalPreviewExcel() {
+  document.getElementById('modalPreviewExcelInquilinos').classList.add('hidden');
+  pendingImportInquilinos = null;
+}
+
+async function aplicarImportacionInquilinos() {
+  const p = pendingImportInquilinos;
+  if (!p) return;
+
+  const btn = document.getElementById('btnConfirmarImportInquilinos');
+  const desactivarAusentes = document.getElementById('chkDesactivarAusentes')?.checked ?? true;
+
+  btn.disabled = true;
+  btn.textContent = 'Importando...';
+
+  try {
+    // 1. Upsert nuevos y modificados en lotes de 200
+    const aSubir = [...p.nuevos, ...p.modificados];
+    const chunk = 200;
+    for (let i = 0; i < aSubir.length; i += chunk) {
+      const lote = aSubir.slice(i, i + chunk);
+      const { error } = await supabaseClient
+        .from('inquilinos_temporada')
+        .upsert(lote, { onConflict: 'clave_unica' });
+      if (error) {
+        alert('Error importando lote: ' + error.message);
+        return;
+      }
+    }
+
+    // 2. Limpiar flags antiguos de filas sin cambio (solo si venían de una carga previa)
+    const idsLimpiar = p.sinCambio.filter(x => x.necesitaLimpiarFlag).map(x => x.prev.id);
+    if (idsLimpiar.length > 0) {
+      await supabaseClient
+        .from('inquilinos_temporada')
+        .update({ es_nuevo: false, cambio_reciente: null })
+        .in('id', idsLimpiar);
+    }
+
+    // 3. Baja lógica a los que ya no aparecen en el Excel
+    if (desactivarAusentes && p.bajas.length > 0) {
+      const idsBaja = p.bajas.map(b => b.id);
+      const { error: errBaja } = await supabaseClient
+        .from('inquilinos_temporada')
+        .update({
+          activo: false,
+          es_nuevo: false,
+          cambio_reciente: 'No apareció en último Excel',
+          origen_ultimo_cambio: 'EXCEL'
+        })
+        .in('id', idsBaja);
+      if (errBaja) {
+        console.error('Error marcando bajas:', errBaja);
+      }
+    }
+
+    // 4. Actualizar metadata del padrón
+    const totalActivos = p.meta.totalValidos + (desactivarAusentes ? 0 : p.bajas.length);
+    const { error: metaErr } = await supabaseClient
+      .from('inquilinos_meta')
+      .upsert({
+        temporada: TEMPORADA_INQUILINOS_ACTUAL,
+        titulo: 'VERANO 2027',
+        fecha_excel: p.meta.fechaExcel || new Date().toLocaleDateString('es-PE', { timeZone: 'America/Lima', day: '2-digit', month: 'short' }),
+        hora_excel: p.meta.horaExcel || new Date().toLocaleTimeString('es-PE', { timeZone: 'America/Lima', hour: 'numeric', minute: '2-digit', hour12: true }),
+        ultima_fuente: 'EXCEL',
+        total_registros: totalActivos
+      }, { onConflict: 'temporada' });
+
+    if (metaErr) {
+      console.error('Error actualizando meta:', metaErr);
+    }
+
+    cerrarModalPreviewExcel();
+    await cargarDatosInquilinos(true);
+    alert(`Importación completada: ${p.nuevos.length} nuevos, ${p.modificados.length} modificados${desactivarAusentes ? `, ${p.bajas.length} dados de baja` : ''}.`);
+  } catch (err) {
+    console.error('Excepción aplicando importación:', err);
+    alert('Error inesperado al importar: ' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Confirmar e importar';
+  }
+}
+
+// =========================================================================
+// MODAL: EDICIÓN / ALTA RÁPIDA (WHATSAPP O MANUAL)
+// =========================================================================
+function abrirModalInquilino(idExistente = null) {
+  idInquilinoEdicion = idExistente;
+  const titulo = document.getElementById('modalInqTitulo');
+  const inpOrden = document.getElementById('inqInputOrden');
+  const inpCasa = document.getElementById('inqInputCasa');
+  const inpOrigen = document.getElementById('inqInputOrigen');
+  const inpNombre = document.getElementById('inqInputNombre');
+  const inpIng = document.getElementById('inqInputIngreso');
+  const inpSal = document.getElementById('inqInputSalida');
+  const inpExp = document.getElementById('inqInputExpediente');
+  const inpAut = document.getElementById('inqInputAutorizado');
+  const inpObs = document.getElementById('inqInputObservacion');
+  const btnToggle = document.getElementById('btnToggleActivoInquilino');
+  const btnDel = document.getElementById('btnEliminarInquilino');
+
+  if (idExistente) {
+    const rec = inquilinosCache.find(r => r.id === idExistente);
+    if (!rec) return;
+    if (titulo) titulo.textContent = `Editar registro — Orden ${rec.numero_orden}`;
+    inpOrden.value = rec.numero_orden || '';
+    inpCasa.value = rec.codigo_casa || '';
+    inpOrigen.value = 'WHATSAPP';
+    inpNombre.value = rec.nombre_completo || '';
+    inpIng.value = rec.ingreso_programado ? String(rec.ingreso_programado).slice(0, 10) : '';
+    inpSal.value = rec.salida_programada ? String(rec.salida_programada).slice(0, 10) : '';
+    inpExp.value = rec.expediente_aprobado || '';
+    inpAut.value = rec.ingreso_autorizado || '';
+    inpObs.value = rec.observacion || '';
+    if (btnToggle) {
+      btnToggle.classList.remove('hidden');
+      if (rec.activo === false) {
+        btnToggle.textContent = 'Reactivar';
+        btnToggle.className = 'px-3.5 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs transition-all';
+      } else {
+        btnToggle.textContent = 'Dar de baja';
+        btnToggle.className = 'px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-xs transition-all';
+      }
+    }
+    btnDel.classList.remove('hidden');
+  } else {
+    if (titulo) titulo.textContent = 'Nuevo Inquilino / Invitado';
+    inpOrden.value = '';
+    inpCasa.value = '';
+    inpOrigen.value = 'WHATSAPP';
+    inpNombre.value = '';
+    inpIng.value = obtenerFechaHoyLimaISO();
+    inpSal.value = '';
+    inpExp.value = 'OK';
+    inpAut.value = 'OK';
+    inpObs.value = '';
+    if (btnToggle) btnToggle.classList.add('hidden');
+    btnDel.classList.add('hidden');
+  }
+
+  actualizarHintPropietarioModalInq();
+  document.getElementById('modalInquilinoEdicion').classList.remove('hidden');
+}
+
+function cerrarModalInquilino() {
+  document.getElementById('modalInquilinoEdicion').classList.add('hidden');
+  idInquilinoEdicion = null;
+}
+
+function actualizarHintPropietarioModalInq() {
+  const hint = document.getElementById('inqHintPropietario');
+  const cod = normalizarCodigoCasaInq(document.getElementById('inqInputCasa')?.value);
+  if (!hint) return;
+  if (!cod) {
+    hint.classList.add('hidden');
+    return;
+  }
+  const info = mapaCasasDirectorioInq[cod];
+  hint.classList.remove('hidden');
+  if (info) {
+    hint.className = 'text-[11px] font-semibold px-3 py-2 rounded-xl bg-blue-50/70 border border-blue-100 text-blue-800';
+    hint.textContent = `Propietario (Directorio): ${info.propietario || 'Sin titular registrado'}${info.ubicacion ? ' · ' + info.ubicacion : ''}`;
+  } else {
+    hint.className = 'text-[11px] font-semibold px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700';
+    hint.textContent = `El código "${cod}" no existe en Directorio.`;
+  }
+}
+
+async function guardarInquilinoModal() {
+  const orden = normalizarOrdenInq(document.getElementById('inqInputOrden').value);
+  const codigoCasa = normalizarCodigoCasaInq(document.getElementById('inqInputCasa').value);
+  const origen = document.getElementById('inqInputOrigen').value || 'WHATSAPP';
+  const nombre = document.getElementById('inqInputNombre').value.trim().toUpperCase();
+  const ingreso = document.getElementById('inqInputIngreso').value || null;
+  const salida = document.getElementById('inqInputSalida').value || null;
+  const exp = normalizarEstadoInq(document.getElementById('inqInputExpediente').value) || null;
+  const aut = normalizarEstadoInq(document.getElementById('inqInputAutorizado').value) || null;
+  const obs = document.getElementById('inqInputObservacion').value.trim() || null;
+  const btn = document.getElementById('btnGuardarInquilino');
+
+  if (!orden || !codigoCasa || !nombre) {
+    alert('N° Orden, Casa/CONDO y Apellidos y Nombres son obligatorios.');
+    return;
+  }
+  if (!mapaCasasDirectorioInq[codigoCasa]) {
+    alert(`El código "${codigoCasa}" no existe en Directorio. Créalo primero en Directorio o corrige el código.`);
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Guardando...';
+
+  try {
+    const prevRec = idInquilinoEdicion ? inquilinosCache.find(r => r.id === idInquilinoEdicion) : null;
+    let claveUnica = prevRec?.clave_unica || null;
+    if (!claveUnica || (prevRec && normalizarOrdenInq(prevRec.numero_orden) !== orden)) {
+      const prefijo = `${TEMPORADA_INQUILINOS_ACTUAL}|${orden}|`;
+      const usados = new Set(
+        inquilinosCache
+          .filter(r => r.id !== idInquilinoEdicion && (r.clave_unica || '').startsWith(prefijo))
+          .map(r => parseInt((r.clave_unica || '').split('|')[2], 10))
+          .filter(n => !isNaN(n))
+      );
+      let nextIdx = 1;
+      while (usados.has(nextIdx)) nextIdx++;
+      claveUnica = `${prefijo}${nextIdx}`;
+    }
+
+    const payload = {
+      temporada: TEMPORADA_INQUILINOS_ACTUAL,
+      clave_unica: claveUnica,
+      numero_orden: orden,
+      codigo_casa: codigoCasa,
+      nombre_completo: nombre,
+      ingreso_programado: ingreso,
+      salida_programada: salida,
+      expediente_aprobado: exp,
+      ingreso_autorizado: aut,
+      observacion: obs,
+      activo: prevRec ? (prevRec.activo !== false) : true,
+      origen_ultimo_cambio: origen,
+      es_nuevo: !idInquilinoEdicion,
+      cambio_reciente: idInquilinoEdicion ? `Editado (${origen})` : `Alta (${origen})`
+    };
+
+    if (idInquilinoEdicion) {
+      const { error } = await supabaseClient
+        .from('inquilinos_temporada')
+        .update(payload)
+        .eq('id', idInquilinoEdicion);
+      if (error) {
+        alert('Error actualizando registro: ' + error.message);
+        return;
+      }
+    } else {
+      const { error } = await supabaseClient
+        .from('inquilinos_temporada')
+        .insert([payload]);
+      if (error) {
+        alert('Error creando registro: ' + error.message);
+        return;
+      }
+    }
+
+    // Registrar ajuste manual SIN pisar fecha_excel / hora_excel oficiales de Lima
+    if (origen === 'WHATSAPP') {
+      await supabaseClient
+        .from('inquilinos_meta')
+        .update({ ultima_fuente: 'WHATSAPP' })
+        .eq('temporada', TEMPORADA_INQUILINOS_ACTUAL);
+    }
+
+    cerrarModalInquilino();
+    await cargarDatosInquilinos(true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Guardar';
+  }
+}
+
+async function toggleActivoInquilino() {
+  if (!idInquilinoEdicion) return;
+  const rec = inquilinosCache.find(r => r.id === idInquilinoEdicion);
+  if (!rec) return;
+
+  const darDeBaja = (rec.activo !== false);
+  const desc = `${rec.numero_orden} · ${rec.codigo_casa} (${rec.nombre_completo})`;
+  if (darDeBaja && !confirm(`¿Dar de baja a ${desc}? Se ocultará de la lista principal y pasará a "De baja".`)) {
+    return;
+  }
+
+  const { error } = await supabaseClient
+    .from('inquilinos_temporada')
+    .update({
+      activo: !darDeBaja,
+      origen_ultimo_cambio: 'WHATSAPP',
+      cambio_reciente: darDeBaja ? 'Baja manual' : 'Reactivado'
+    })
+    .eq('id', idInquilinoEdicion);
+
+  if (error) {
+    alert('Error cambiando estado: ' + error.message);
+    return;
+  }
+
+  await supabaseClient
+    .from('inquilinos_meta')
+    .update({ ultima_fuente: 'WHATSAPP' })
+    .eq('temporada', TEMPORADA_INQUILINOS_ACTUAL);
+
+  cerrarModalInquilino();
+  await cargarDatosInquilinos(true);
+}
+
+async function eliminarInquilino() {
+  if (!idInquilinoEdicion) return;
+  const rec = inquilinosCache.find(r => r.id === idInquilinoEdicion);
+  const desc = rec ? `${rec.numero_orden} · ${rec.codigo_casa} (${rec.nombre_completo})` : idInquilinoEdicion;
+  if (!confirm(`¿Eliminar definitivamente el registro ${desc}? (Si prefieres conservarlo, desmarca "Registro activo" y guarda.)`)) {
+    return;
+  }
+
+  const { error } = await supabaseClient
+    .from('inquilinos_temporada')
+    .delete()
+    .eq('id', idInquilinoEdicion);
+
+  if (error) {
+    alert('Error al eliminar registro: ' + error.message);
+    return;
+  }
+
+  cerrarModalInquilino();
+  await cargarDatosInquilinos(true);
 }
 
 
